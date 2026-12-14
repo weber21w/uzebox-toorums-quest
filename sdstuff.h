@@ -9,7 +9,7 @@ void SD_Crash(uint8_t step, uint8_t error){
 	drawText(5,18,		PSTR("PRESS START TO RESET"));
 
 	if(error == 0)
-		drawText(3,12,	PSTR("CANNOT OPEN TOORUMSQ.DAT"));
+		drawText(3,12,	PSTR("CANNOT OPEN TOORUMQU.UZE"));
 	else if(error == 1)
 		drawText(1,12,	PSTR("FAILED TO READ EPISODES INDEX"));
 	else if(error == 2)
@@ -36,149 +36,87 @@ void SD_Crash(uint8_t step, uint8_t error){
 	}
 }
 
+
+/* TOORUMQU.UZE is the only Petit FatFs file used at runtime. All logical
+ * offsets address the packrom dependency, which begins after the 512-byte UZE
+ * header and fixed 60 KiB program area. Keeping a single file also removes the
+ * old one-byte active-file routing state. */
+FRESULT SD_Seek(uint32_t offset){
+	return pf_lseek(offset + SD_DATA_FILE_BASE);
+}
+
 uint8_t SD_OpenFile(char *file){
+	FRESULT res;
 
-	FRESULT	res;
-	
 	for(uint8_t i=0;i<SD_MAX_OPEN_ATTEMPTS;i++){
-
 		pf_mount(NULL);
 		res = pf_mount(&fs);
 		res |= pf_open(file);
 
 		if(!res)
-			break;
+			return 0;
 
 		if(i == SD_MAX_OPEN_ATTEMPTS-1)
-			return 1;//cannot open file, doesn't exist?
+			return 1;
 		WaitVsync(4);
 	}
+	return 1;
+}
+
+uint16_t SD_HighScoreTableOffset(void){
+	/* Four 128-byte episode score slots fit in each 512-byte sector.  This
+	 * avoids a table ever crossing a Petit FatFs write boundary. */
+	return (uint16_t)((sd_episode & 3u) << 7);
+}
+
+uint8_t SD_ReadHighScoreTable(void){
+	FRESULT res;
+	WORD bt;
+	uint32_t sectorOffset = SD_HIGH_SCORE_OFFSET +
+		((uint32_t)(sd_episode >> 2) * SD_SECTOR_SIZE);
+
+	/* Reopen the UZE explicitly because Petit FatFs has one active file and
+	 * editor/game reads may have changed the current file position. */
+	if(SD_OpenFile(SD_DATA_FILE_NAME))
+		return 1;
+
+	res = SD_Seek(sectorOffset);
+	if(res)
+		return 1;
+	res = pf_read((BYTE *)ram_tiles,SD_SECTOR_SIZE,&bt);
+	if(res || bt != SD_SECTOR_SIZE)
+		return 1;
+
+	/* Each preallocated score sector carries its own signature. */
+	if(ram_tiles[510] != 'T' || ram_tiles[511] != 'Q')
+		return 2;
 	return 0;
 }
 
-uint8_t SD_WriteHighScore(uint32_t block, uint32_t offset, uint32_t len, void *data){//user must first pf_mount(), must pass 512 byte buffer
+uint8_t SD_WriteHighScoreTable(void){
+	FRESULT res;
+	WORD bt;
+	uint32_t sectorOffset = SD_HIGH_SCORE_OFFSET +
+		((uint32_t)(sd_episode >> 2) * SD_SECTOR_SIZE);
 
-//	if(block < 8)
-		//return 1;//block is reserved for kernel use
-	FRESULT	res = 0;
-	WORD	bt;
+	if(SD_OpenFile(SD_DATA_FILE_NAME))
+		return 1;
 
-	if(SD_OpenFile(SD_SAVE_FILE_NAME))
-		return 1;//couldn't open file
-
-	pf_lseek((uint32_t)(block*512UL));//go to the first block byte
-
-	if(offset || offset+len != 512UL){//copy the existing data so we don't corrupt it
-		if(offset)
-			res |= pf_read((BYTE *)data,offset,&bt);//read existing inset bytes
-		if(offset+len < 512UL)
-			res |= pf_read((BYTE *)data+(offset+len),(512UL-(offset+len)),&bt);//read existing bytes that will follow our data
-	}//else overwrite entire block
-
-	res |= 	pf_write((BYTE *)data,512UL,&bt);//write the aggregated score data
-	pf_write(0,0,0);//finalize write operation
-
-	if(res || bt != 512UL)
-		return 2;//something strange happened, write past file boundary?
-
-	return 0;//write success
-}
-
-uint8_t SD_ReadHighScoreTable(){//file must already be open, fill first 512 bytes of ram_tiles with high score data
-
-	FRESULT	res;
-	WORD	bt;
-
-	pf_lseek((uint32_t)(SD_TQ_HIGH_SCORE_OFFSET));//(slot_no*512)
-	res = pf_read((BYTE *)ram_tiles,512UL,&bt);
-
-	if(bt != 512 || res)
+	res = SD_Seek(sectorOffset);
+	if(res)
+		return 1;
+	res = pf_write((BYTE *)ram_tiles,SD_SECTOR_SIZE,&bt);
+	if(res || bt != SD_SECTOR_SIZE)
+		return 1;
+	res = pf_write(0,0,0);
+	if(res)
 		return 1;
 	return 0;
-}
-
-
-uint8_t SD_WriteHighScoreTable(){//file must already be open, write the first 512 bytes of ram_tiles to the sector
-
-	FRESULT	res;
-	WORD	bt;
-
-	pf_lseek((uint32_t)(SD_TQ_HIGH_SCORE_OFFSET));//(slot_no*512)
-	res = pf_write((BYTE *)ram_tiles,512UL,&bt);
-	res |= pf_write(0,0,0);//finalize write
-	
-	if(bt != 512 || res)
-		return 1;
-	return 0;
-}
-
-void EditorWriteLevel(uint8_t episode, uint8_t level){
-
-	uint16_t voff = ((WINDOW_Y_OFF+2)*VRAM_TILES_H)+WINDOW_X_OFF;
-	uint16_t roff = (level&3)*SD_ROOM_SIZE;//4 levels are stored per 512 byte sector
-//	uint32_t soff;
-
-	for(uint8_t i=0;i<NUM_TILES_Y-1;i++){
-		for(uint8_t j=0;j<NUM_TILES_X;j++){
-			
-			uint8_t tile = vram[voff];
-			if(tile > TILE_GHOST_MOVE_LEFT){
-
-
-			}else{//normal map tile
-				ram_tiles[roff++] = pgm_read_byte(&editor_save_conversion_table[tile]);
-			}
-
-			voff += 2;
-		}
-		voff += VRAM_TILES_H+VRAM_TILES_H-((NUM_TILES_X+1)*2)+2;
-	}
-
 }
 
 void SD_Startup(){
-
-	WORD br;
-	//initialize our high score slot in the universal SD high score file, if it isn't already
-	if(SD_OpenFile(SD_SAVE_FILE_NAME)){
-
-		DrawMenuBG();
-		FadeOut(0,true);
-		FadeIn(2,false);
-		drawText(4,10,PSTR("- NO HIGH SCORE FILE -"));
-		drawText(4,11,PSTR("SCORES CANNOT BE SAVED"));
-		WaitVsync(180);
-		FadeOut(2,true);
-		ClearVram();
-
-	}else{
-
-		pf_lseek((uint32_t)(SD_TQ_HIGH_SCORE_OFFSET));
-		pf_read((BYTE *)ram_tiles,SD_SECTOR_SIZE,&br);//load up the whole table for all episodes
-	
-		if(ram_tiles[510] == 'T' && ram_tiles[511] == 'Q'){//already initialized?
-
-
-		}else{
-			for(uint8_t i=0;i<SD_MAX_EPISODES;i++){//put the default table in place so there is something to show
-				uint32_t soff = i*SD_HIGH_SCORE_ENTRY_SIZE*SD_MAX_HIGH_SCORE_ENTRIES;
-				for(uint8_t j=0;j<sizeof(default_high_score_data);j++)
-					ram_tiles[soff+j] = pgm_read_byte(&default_high_score_data[j]);
-
-			}
-	
-			ram_tiles[510] = 'T';//initialize it
-			ram_tiles[511] = 'Q';
-
-			SD_WriteHighScoreTable();
-
-			WaitVsync(1);
-		}
-	}
-
 	if(SD_OpenFile(SD_DATA_FILE_NAME))
 		SD_Crash(0,0);
-
 }
 void SD_ChooseEpisode(bool editor_only){//initializes SD card and loads episode. if more than 1 episode is available, then user is give a choice menu
 //return;
@@ -195,7 +133,7 @@ void SD_ChooseEpisode(bool editor_only){//initializes SD card and loads episode.
 
 
 
-	res =	pf_lseek((uint32_t)(SD_EPISODE_HEADER_OFFSET));
+	res =	SD_Seek((uint32_t)(SD_EPISODE_HEADER_OFFSET));
 	res |=	pf_read((BYTE *)ram_tiles,SD_EPISODE_HEADER_SIZE,&br);
 
 
@@ -203,13 +141,13 @@ void SD_ChooseEpisode(bool editor_only){//initializes SD card and loads episode.
 	drawText(5,4,PSTR("-SELECT EPISODE-"));
 
 
-//	res =	pf_lseek(0);
+//	res =	SD_Seek(0);
 //	res |=	pf_read((BYTE *)ram_tiles,SD_EPISODE_HEADER_SIZE,&br);//WHY IN THE FUCK DOES THIS WORK, THEN CHANGE UNRELATED CODE AND IT DOESN'T?!?!?!
 
 	bool found_editor_slot = false;
 
 	for(uint8_t i=0;i<SD_MAX_EPISODES;i++){//print all names for available episodes
-		
+
 		if(!ram_tiles[(i*32)])//no name, no episodes can then follow
 			break;
 
@@ -235,10 +173,12 @@ void SD_ChooseEpisode(bool editor_only){//initializes SD card and loads episode.
 	while(true){
 		WaitVsync(1);
 
-		if(controllerState & BTN_START && !(prevControllerState & BTN_START)){
+		bool episodeMouse = TQInput_IsMouse(0);
+		uint16_t episodeAccept = (uint16_t)(BTN_START | (episodeMouse ? (BTN_A|BTN_B) : 0u));
+		if((controllerState & episodeAccept) && !(prevControllerState & episodeAccept)){
 			if(editor_only && ram_tiles[(cursorpos*32)] != '.'){
-				TQ_triggerFx(SOUND_HURT);
-				
+				TriggerFx(SOUND_HURT,255,true);
+
 			}else{
 				sd_episode = cursorpos;
 
@@ -250,14 +190,16 @@ void SD_ChooseEpisode(bool editor_only){//initializes SD card and loads episode.
 
 		}
 
-		if(controllerState & BTN_UP && !(prevControllerState & BTN_UP)){
+		uint16_t episodePrev = (uint16_t)(BTN_UP | (episodeMouse ? BTN_LEFT : 0u));
+		uint16_t episodeNext = (uint16_t)(BTN_DOWN | (episodeMouse ? BTN_RIGHT : 0u));
+		if((controllerState & episodePrev) && !(prevControllerState & episodePrev)){
 			if(--cursorpos >= num_episodes_available)//rollover
 				cursorpos = num_episodes_available-1;
-		}else if(controllerState & BTN_DOWN && !(prevControllerState & BTN_DOWN)){
+		}else if((controllerState & episodeNext) && !(prevControllerState & episodeNext)){
 			if(++cursorpos >= num_episodes_available)
 				cursorpos = 0;
 		}
-		
+
 		for(uint8_t i=7-1;i<SCREEN_TILES_V-4;i++){
 			SetTile(3,i,FIRST_MAP_TILE);
 			SetTile(4,i,FIRST_MAP_TILE);

@@ -1,13 +1,13 @@
 /*
  Toorum's Quest II
  Copyright (c) 2013 Petri Hakkinen
- 
+
  Permission is hereby granted, free of charge, to any person obtaining a copy
  of this software and associated documentation files (the "Software"), to deal
  in the Software without restriction, including without limitation the rights
  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
  copies of the Software, and to permit persons to whom the Software is
- furnished to do so, subject to the following conditions: 
+ furnished to do so, subject to the following conditions:
 
  The above copyright notice and this permission notice shall be included in
  all copies or substantial portions of the Software.
@@ -63,13 +63,15 @@ bool hitPlayer(Enemy* e) {
 
 
 void initEnemy(uint8_t x, uint8_t y, uint8_t tile){
-			
+
 	if(numEnemies >= MAX_ENEMIES)//protect against bad user levels
 		return;
 
 	Enemy* e = &enemies[numEnemies++];
-					
+
 	uint8_t sprite;
+	bool wyvern_editor_up = (tile == TILE_WYVERN_2ND);
+	bool ghost_editor_second = (tile == TILE_GHOST_LEFT_2ND);
 	// use sprite index 1?
 	if(tile == TILE_WYVERN_2ND) {
 		tile = TILE_WYVERN;
@@ -86,9 +88,13 @@ void initEnemy(uint8_t x, uint8_t y, uint8_t tile){
 
 	e->x = x * 8;//8;
 	e->y = y * 8;//8;
-	e->oy = e->y;
+	/* oy is only consumed by wyvern movement.  For ghosts it doubles as the
+	 * editor-only legacy marker flag so raw value 13 round-trips for free. */
+	e->oy = (sprite == SPRITE_WYVERN) ? e->y : (ghost_editor_second ? 1u : 0u);
 	e->frame = sprite;//tile;
-	e->dir = (tile == TILE_GHOST_LEFT ? -1 : 1);
+	/* Wyvern direction is not used by its movement code, so retain the editor's
+	 * two source markers here without adding RAM. */
+	e->dir = wyvern_editor_up ? -1 : (tile == TILE_GHOST_LEFT ? -1 : 1);
 	e->walkPhase = numEnemies * 123*2;
 	e->type = (sprite == SPRITE_WYVERN ? ENEMY_WYVERN : ENEMY_GHOST);
 	SetMapTile(x, y, FIRST_MAP_TILE);
@@ -108,9 +114,11 @@ void updateEnemies(){
 		if(e->type == ENEMY_WYVERN)
 			updateWyvern(e);
 		else
-			updateGhost(e);		
+			updateGhost(e);
 
-		updateSprite((i*4)+4, e->frame, (e->dir == 1), e->x, e->y);//save 0-3 for player and expansion?
+		/* Wyverns historically render with the same flip regardless of the editor
+		 * marker; ghosts still use dir for left/right facing. */
+		updateSprite((i*4)+4, e->frame, (e->type == ENEMY_WYVERN) ? 1 : (e->dir == 1), e->x, e->y);//save 0-3 for player and expansion?
 
 		if(hitPlayer(e))
 			hurtPlayer();
@@ -129,7 +137,7 @@ void updateWyvern(Enemy* e){
 
 	//if(frame & 1)//fix for 60hz
 		e->walkPhase++;
-	
+
 	e->frame = SPRITE_WYVERN + ((e->walkPhase/8) & 1);
 
 }
@@ -156,4 +164,3 @@ void updateGhost(Enemy* e){
 	e->frame = SPRITE_GHOST+((e->walkPhase/6) & 1);
 
 }
-

@@ -1,7 +1,7 @@
 #define TQ_ID			71
-#define TQ_MASTER_VOL	208
+#define TQ_MASTER_VOL	255
 
-void dbf(){while(1){TriggerFx(1,255,1);WaitVsync(5);}}
+void dbf(){while(1){TriggerFx(9,255,true);WaitVsync(5);}}
 void updateController();
 
 uint16_t controllerState = 0;
@@ -10,7 +10,8 @@ uint16_t prevControllerState = 0;
 
 void updateController() {
 	prevControllerState = controllerState;
-	controllerState = ReadJoypad(0);	
+	TQInput_Poll();
+	controllerState = TQInput_Read(0);
 }
 
 const char intro1Str[] PROGMEM =
@@ -26,39 +27,33 @@ const char intro2Str[] PROGMEM =
 	"GO!!!";
 
 const char editor1Str[] PROGMEM =
-	"-LEVEL EDITOR INSTRUCTIONS-\n\n\n"
+	"-LEVEL EDITOR INSTRUCTIONS-\n\n"
 	"DPAD MOVES CURSOR\n\n"
-	"B PLACES CURRENT BRUSH\n\n"
-	"L&R CHANGE CURRENT BRUSH\n\n"
-	"SELECT CHANGES EDIT MODE\n\n"
-	"START !!SAVES TO DISK!! &\n"
-	"TESTS CURRENT ROOM\n\n\n\n"
-	"NEXT...";
+	"A OR Y DRAWS  B ERASES\n\n"
+	"L R CHANGE BRUSH\n\n"
+	"SELECT OR X CHANGES MODE\n\n"
+	"START SAVES AND TESTS\n\n"
+	"START SELECT SAVES EXITS\n\n"
+	"MOUSE UI IS FULLY CLICKABLE";
 
 const char editor2Str[] PROGMEM =
-	"THERE ARE 2 EDIT MODES\n"
-	"-OBJECT- AND -LINK- MODE\n\n"
-	"OBJECT MODE ALLOWS THE\n"
-	"PLACEMENT OF WALLS ITEMS \n"
-	"AND ENEMIES\n\n"
-	"LINK MODE SETS THE ROOM\n"
-	"CONNECTIONS FOR NORTH EAST\n"
-	"SOUTH AND WEST EXITS. THIS\n"
-	"DETERMINES THE ACTUAL SHAPE\n"
-	"OF YOUR WORLD. ROOM NUMBERS\n"
-	"BY THEMSELF ARE ARBITRARY.\n"
-	"THE PLAYER ALWAYS STARTS IN\n"
-	"ROOM 0 SO PLAN ACCORDINGLY.\n\n"
-	"!!TAKE CAUTION TO AVOID   !!\n"
-	"!!EXTRANEOUS SD CARD WEAR !!\n"
-	"!!DO NOT SAVE NEEDLESSLY  !!";
-	
+	"TILE EDITS ROOM OBJECTS\n\n"
+	"LINK EDITS W E N S ROOMS\n\n"
+	"TIME EDITS THE PAR CLOCK\n\n"
+	"NAME EDITS EPISODE NAME\n\n"
+	"MOUSE LEFT DRAWS OR ADDS\n"
+	"MOUSE RIGHT ERASES OR SUBS\n\n"
+	"TEST RETURNS WITH SELECT\n"
+	"OR BOTH MOUSE BUTTONS\n\n"
+	"SAVE ONLY WHEN NEEDED TO\n"
+	"REDUCE SD CARD WEAR";
 
-#define SOUND_GOLD		0
-#define SOUND_JUMP		1
-#define SOUND_HURT		2
-//#define SOUND_GAME_OVER	3
-#define SOUND_MENU_MOVE	3
+
+#define SOUND_GOLD		8
+#define SOUND_JUMP		9
+#define SOUND_HURT		10
+#define SOUND_GAME_OVER	11
+#define SOUND_MENU_MOVE	SOUND_HURT
 
 
 
@@ -98,34 +93,9 @@ const char editor2Str[] PROGMEM =
 
 
 
-const uint8_t editor_save_conversion_table[] PROGMEM = {//a cryptic way to do this. Convert vram tile indices back to map format data
- 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
- 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
- 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,//first 44 tiles are font
+/* Editor save conversion is implemented explicitly in EditorEncodeTile(). */
 
-
- //tile 44, first map tile
- 1,1,1,1,//TILE_EMPTY
- 7,7,7,7,//TILE_DOOR
- 10,10,10,10,//TILE_SPIKES
- 14,14,14,14,//TILE_HEART_BIG
- 14,14,14,14,//TILE_HEART_SMALL
- 2,2,2,2,//TILE_WALL
- 6,6,6,6,//TILE_PRINCESS
- 4,4,4,4,//TILE_LADDER
- 3,3,3,3,//TILE_KEY
- 5,5,5,5,//TILE_GOLD
- 0,0,0,0,//TILE_WALL_DARK
- 0,0,0,0,//TILE_UNUSED_WINDOW
-
- //border tiles
-0,0,0,0,0,0,0,0,0,0,0,0,
-
-
-
-};
-
-const uint8_t editor_brushes[] PROGMEM = {TILE_WALL,TILE_WALL_DARK,TILE_LADDER,TILE_DOOR,TILE_SPIKES,TILE_KEY,TILE_HEART_BIG, TILE_UNUSED_WINDOW, TILE_PRINCESS, TILE_WYVERN, TILE_GHOST_MOVE_LEFT,TILE_GHOST_MOVE_RIGHT,TILE_WYVERN_MOVE_UP,TILE_WYVERN_MOVE_DOWN};
+const uint8_t editor_brushes[] PROGMEM = {TILE_WALL,TILE_WALL_DARK,TILE_LADDER,TILE_DOOR,TILE_SPIKES,TILE_KEY,TILE_GOLD,TILE_HEART_BIG,TILE_UNUSED_WINDOW,TILE_PRINCESS,TILE_GHOST_MOVE_LEFT,TILE_GHOST_MOVE_RIGHT,TILE_WYVERN_MOVE_UP,TILE_WYVERN_MOVE_DOWN};
 
 const uint8_t roomNibbleToByte[] PROGMEM = {
 TILE_WALL_DARK,
@@ -163,7 +133,7 @@ TILE_HEART,
 
 #define SCREEN_WIDTH				(NUM_TILES_X*2*8)
 #define SCREEN_HEIGHT				(NUM_TILES_Y*2*8)
- 
+
 
 
 
@@ -212,6 +182,11 @@ typedef struct{
 
 Player p;
 
+/* Set only while running a room from the editor TEST command.  Gameplay code
+ * uses this to keep test sessions consequence-free without changing normal
+ * player health behavior. */
+bool editor_test_active = false;
+
 
 void updateMoving();
 void updateClimbing();
@@ -252,7 +227,7 @@ int16_t min(int16_t v1, int16_t v2){
 void updateSprite(uint8_t s, uint8_t t, bool flip, uint8_t x, uint8_t y){
 
 	t <<= 2;
-	
+
 	uint8_t flags = flip ? SPRITE_FLIP_X:0;
 	if(!flags){
 		sprites[s].x = x;
@@ -336,7 +311,7 @@ void SetMapTile(uint8_t x, uint8_t y, uint8_t t){
 
 void SetMapTileDirect(uint8_t x, uint8_t y, uint8_t t){
 
-	
+
 	if(t == FIRST_MAP_TILE){
 		vram[((y)*VRAM_TILES_H)+x+0] = t+RAM_TILES_COUNT;
 		//t++;
@@ -360,7 +335,7 @@ void SetMapTileDirect(uint8_t x, uint8_t y, uint8_t t){
 
 
 void DrawWindowFrame(uint8_t x, uint8_t y, uint8_t w, uint8_t h){
-	
+
 	//draw horizontal span
 	for(uint8_t i=x+1;i<x+1+(w-1);i++){
 		uint8_t t;
@@ -413,33 +388,12 @@ uint8_t music_fade_frames;
 uint8_t music_fade_step;
 
 void FadeMusicOut(uint8_t frames, uint8_t step){
+	/* Editor TEST must never start a persistent music fade. */
+	if(editor_test_active)
+		return;
 	music_fade_frames = frames;
 	music_fade_step = step;
 }
-
-extern void TriggerCommon(Track* track,u8 patch,u8 volume,u8 note);
-
-const uint8_t default_high_score_data[] PROGMEM = {
- 1,12, 5, 3, 0, 0, 0, 0,0x0A,0xF0,//"ALEC"		2800
- 3,21,14,14, 9,14, 7, 0,0x0A,0x8C,//"CUNNING"	2700
- 6,12, 5, 3,11,15, 0, 0,0x0A,0x28,//"FLECKO"	2600
-10,21, 2, 1,20, 9, 1,14,0x09,0xC4,//"JUBATIAN"	2500
-14,5, 2, 15,19,15,19,15,0x09,0x60,//"NEBOSOSO"	2400
-14, 9, 3,11, 0, 0, 0, 0,0x08,0xFC,//"NICK"		2300
-16, 1,21,12, 0, 0, 0, 0,0x08,0x98,//"PAUL"		2200
-};//function will read past this, but it doesn't matter
-
-
-void TQ_triggerFx(uint8_t patch){//use the 5th channel exclusively to allow music(uses 1-4) to be uninterrupted
-
-	Track* track=&tracks[4];
-	tracks[4].flags|=TRACK_FLAGS_PRIORITY;
-	track->patchCommandStreamPos = NULL;
-	TriggerCommon(track,patch,255,80);
-	track->flags|=TRACK_FLAGS_PLAYING;
-
-}
-
 
 
 void changeRoom(uint8_t room);
@@ -480,7 +434,7 @@ void updateScoreBar();
 #define SD_HIGH_SCORE_ENTRY_SIZE		(uint32_t)(8UL+2UL)//EEPROM depreciated...8 bytes name, 2 bytes score
 #define SD_SECTOR_SIZE				(uint32_t)(512UL)//PFF writes a whole sector at a time, if you don't specify part of the sector, it will be overwritten with 0
 #define SD_MAX_OPEN_ATTEMPTS			(uint32_t)(16UL)//No idea why, but this routinely fails a couple time for some people's SD?
-#define SD_MAX_EPISODES				(uint32_t)(5UL)//Arbitrary, but let us not get crazy
+#define SD_MAX_EPISODES				(uint32_t)(8UL)//3 fixed quests + 5 writable editor slots
 #define SD_FIRST_GFX_OFFSET			(uint32_t)(0x200UL)//first byte of first SD vram map
 #define SD_GFX_ENTRY_SIZE			(uint32_t)(0xC80UL)//((30UL*28UL)+(36UL*64UL))
 #define SD_GFX_SIZE				(uint32_t)(30UL*28UL)+(RAM_TILES_COUNT*64)+5UL//all the graphics for expanded intro animation
@@ -490,12 +444,18 @@ void updateScoreBar();
 #define SD_ROOM_SIZE				(uint32_t)(128UL)//levels are not compressed on SD to eliminate scanning. Adjacent room list is immediately after, padded out to multiples of 13(NUM_TILES_X)
 #define SD_EPISODE_SIZE				(uint32_t)(0x5000UL)//(0x1000ULL+((MAX_ROOMS/4ULL)*SD_SECTOR_SIZE))//only 2 rooms per sector, faster reading, easier writing
 #define SD_FIRST_EPISODE_OFFSET			(uint32_t)(0x5000UL)
-#define SD_TQ_HIGH_SCORE_SLOT			(uint32_t)(16UL)//each slot is 512 bytes
-#define SD_TQ_HIGH_SCORE_OFFSET			(uint32_t)(512UL*SD_TQ_HIGH_SCORE_SLOT)//the actual first byte in "_HISCORE.DAT" that is reserved for TQ
 #define SD_EPISODE_HIGH_SCORE_LIST_SIZE	(uint32_t)(SD_MAX_HIGH_SCORE_ENTRIES*SD_HIGH_SCORE_ENTRY_SIZE)
 
-#define SD_SAVE_FILE_NAME			"_HISCORE.DAT"
-#define SD_DATA_FILE_NAME			"TOORUMSQ.DAT"
+/* packrom appends TOORUMPK.DAT after the fixed 60 KiB program area.
+ * The logical game image contains eight 0x5000-byte episode slots.  Two
+ * preinitialized 512-byte high-score sectors follow it in the same payload. */
+#define SD_DATA_FILE_NAME            "TOORUMQU.UZE"
+#define SD_DATA_FILE_BASE            (uint32_t)(61952UL)
+#define SD_PACKED_GAME_DATA_SIZE     (uint32_t)(184320UL)
+#define SD_HIGH_SCORE_OFFSET         (uint32_t)(SD_PACKED_GAME_DATA_SIZE)
+#define SD_HIGH_SCORE_SLOT_SIZE      (uint32_t)(128UL)
+#define SD_HIGH_SCORE_STORAGE_SIZE   (uint32_t)(SD_SECTOR_SIZE*2UL)
+#define SD_PACKED_PAYLOAD_SIZE       (uint32_t)(SD_PACKED_GAME_DATA_SIZE+SD_HIGH_SCORE_STORAGE_SIZE)
 
 FATFS fs;//worth keeping around for speed of not opening each time
 
@@ -506,11 +466,9 @@ uint16_t demo_pos;
 void drawTextRam(uint8_t x, uint8_t y, uint8_t* text);
 void DrawMenuBG();
 void UzeboxIntro();
-void SD_InitializeHighScore();
 
 char charbuf[SD_HIGH_SCORE_ENTRY_SIZE-2];
 
-void WriteSD(uint32_t offset, uint16_t len, unsigned char *data);
 
 const uint8_t demo_data[] PROGMEM = {//took many runs to get this and I still made a small mistake. Edited a few things manually to be smaller.
 
@@ -571,4 +529,3 @@ const uint8_t demo_data[] PROGMEM = {//took many runs to get this and I still ma
 0x41,0x0b,0x40,0x04,0x41,0x01,0x40,0x1e,0x41,0x02,0x40,0x06,0x00,0x5f,0xff,
 
 };
-

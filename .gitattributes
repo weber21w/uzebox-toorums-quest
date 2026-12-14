@@ -1,0 +1,10 @@
+# Keep source text consistent across Linux and Windows checkouts.
+* text=auto eol=lf
+
+# Packed game and save data must never receive newline conversion.
+*.DAT binary
+*.UZE binary
+*.uze binary
+*.bin binary
+*.mid binary
+*.png binary

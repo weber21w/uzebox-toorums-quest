@@ -115,9 +115,9 @@ void updatePlayer(){
 		}
 
 		//if(!p.climbing)
-		//	p.frame += (p.dir < 0 ? TILE_PLAYER_LEFT : TILE_PLAYER_RIGHT);	
+		//	p.frame += (p.dir < 0 ? TILE_PLAYER_LEFT : TILE_PLAYER_RIGHT);
 	}
-		
+
 	if(p.hurtTimer && (p.hurtTimer & 3) < 2)//player is flashing
 		hideSprites(0,4);
 	else
@@ -129,6 +129,18 @@ void updatePlayer(){
 }
 
 void gameover(){
+	/* TEST is a sandbox.  Keep this guard here as a final backstop for every
+	 * game-over source (including timer expiry), not only hurtPlayer(). */
+	if(editor_test_active){
+		p.health = MAX_HEALTH;
+		p.gameover = 0;
+		music_fade_delay = 0;
+		music_fade_frames = 0;
+		music_fade_step = 0;
+		SetMasterVolume(TQ_MASTER_VOL);
+		return;
+	}
+	if(!demo_playing) TriggerFx(SOUND_GAME_OVER,255,true);
 	drawText(8+WINDOW_X_OFF, 10+WINDOW_Y_OFF, PSTR("GAME  OVER"));
 	p.gameover = 1;
 }
@@ -138,10 +150,17 @@ void hurtPlayer(){
 	if(p.hurtTimer > 0)
 		return;	// player is invulnerable
 
-	TQ_triggerFx(SOUND_HURT);
+	if(!demo_playing) TriggerFx(SOUND_HURT,255,true);
 
 	p.hurtTimer = 1;
 	p.vely = -70;
+
+	/* Editor TEST keeps the normal hit feedback/knockback but health is
+	 * unlimited: no heart loss, score penalty, or death. */
+	if(editor_test_active){
+		p.health = MAX_HEALTH;
+		return;
+	}
 
 	if(p.health > 0){
 		p.health--;
@@ -188,26 +207,26 @@ void updatePickup(){
 		x >>= 3;
 		y >>= 3;
 		uint8_t t = GetTile(x,y);
-	
+
 		if(t >= TILE_GOLD && t <= TILE_GOLD+7){// pick up gold
 
 			t -= TILE_GOLD;
 			SetMapTile(x+calc_xgrid_adjust(t), y+calc_ygrid_adjust(t), TILE_EMPTY);
-			TQ_triggerFx(SOUND_GOLD);
+			if(!demo_playing) TriggerFx(SOUND_GOLD,255,true);
 			p.score += 500;
 
 		}
 
 
 		if(t >= TILE_HEART_BIG && t <= TILE_HEART_BIG+7){// pick up heart
-			
+
 			if(t >= TILE_HEART)
 				t -= TILE_HEART;
 			else
 				t -= TILE_HEART_BIG;
 
 			SetMapTile(x+calc_xgrid_adjust(t), y+calc_ygrid_adjust(t), TILE_EMPTY);
-			TQ_triggerFx(SOUND_GOLD);
+			if(!demo_playing) TriggerFx(SOUND_GOLD,255,true);
 			p.health = MAX_HEALTH;
 			p.score += 100;
 
@@ -217,7 +236,7 @@ void updatePickup(){
 
 			t -= TILE_KEY;
 			SetMapTile(x+calc_xgrid_adjust(t), y+calc_ygrid_adjust(t), TILE_EMPTY);
-			TQ_triggerFx(SOUND_GOLD);
+			if(!demo_playing) TriggerFx(SOUND_GOLD,255,true);
 
 			uint16_t off = (WINDOW_Y_OFF+1)*VRAM_TILES_H;
 
@@ -284,17 +303,27 @@ void updateMoving(){
 
 
 	// animate walking
-	//p.frame = (p.walkPhase/3) % 5;	
+	//p.frame = (p.walkPhase/3) % 5;
 	p.frame = (p.walkPhase/6) % 5;//update for 60hz
 }
 
 void updateClimbing(){
-	
+
 	uint8_t t	= sampleTile(p.x+(PLAYER_LEFT_BOUNDING_X),p.y+(15));//1*2/7*2
 	uint8_t t2	= sampleTile(p.x+(PLAYER_RIGHT_BOUNDING_X),p.y+(15));//7*2
 	uint8_t t3	= sampleTile(p.x+(PLAYER_LEFT_BOUNDING_X),p.y+(0));
 	uint8_t t4	= sampleTile(p.x+(PLAYER_RIGHT_BOUNDING_X),p.y+(0));
-	
+	/* Mouse gameplay intentionally ignores Y motion. On a ladder, the two
+	 * buttons become the missing vertical controls: LMB=up, RMB=down. Away
+	 * from ladders they remain ordinary jump buttons. */
+	bool mouse = TQInput_IsMouse(0);
+	bool moveUp = (controllerState & BTN_UP) != 0;
+	bool moveDown = (controllerState & BTN_DOWN) != 0;
+	if(mouse && p.climbing){
+		moveUp = TQInput_MouseLeft(0);
+		moveDown = TQInput_MouseRight(0);
+	}
+
 	if((t >= TILE_LADDER 	&& t <= TILE_LADDER+3) 	|| (t2 >= TILE_LADDER && t2 <= TILE_LADDER+3) ||
 		(t3 >= TILE_LADDER 	&& t3 <= TILE_LADDER+3) || (t4 >= TILE_LADDER && t4 <= TILE_LADDER+3))
 		p.climbing = true;
@@ -303,7 +332,7 @@ void updateClimbing(){
 //	p.climbing = (sampleTile(p.x + 1*2, p.y + 7*2) == TILE_LADDER || sampleTile(p.x + 6*2, p.y + 7*2) == TILE_LADDER);
 
 	// start climbing up
-	if(!p.climbing && (controllerState & BTN_UP) != 0 && sampleTile(p.x + 2*2, p.y - 1*2) == TILE_LADDER && sampleTile(p.x + 5, p.y - 1) == TILE_LADDER){
+	if(!p.climbing && (moveUp || (mouse && TQInput_MouseLeft(0))) && sampleTile(p.x + 2*2, p.y - 1*2) == TILE_LADDER && sampleTile(p.x + 5, p.y - 1) == TILE_LADDER){
 		p.y--;
 		p.climbing = true;
 	}
@@ -312,15 +341,20 @@ void updateClimbing(){
 	t	= sampleTile(p.x + 2*2, p.y + 8*2);
 	t2	= sampleTile(p.x + 5*2, p.y + 8*2);
 
-	if(!p.climbing && (controllerState & BTN_DOWN) != 0 && (t >= TILE_LADDER && t <= TILE_LADDER+3) && (t2 >= TILE_LADDER && t2 <= TILE_LADDER+3)){
+	if(!p.climbing && (moveDown || (mouse && TQInput_MouseRight(0))) && (t >= TILE_LADDER && t <= TILE_LADDER+3) && (t2 >= TILE_LADDER && t2 <= TILE_LADDER+3)){
 		p.y++;
 		p.climbing = true;
 	}
-	
+
 	if(!p.climbing)
 		return;
 
-	if(controllerState & BTN_UP){
+	if(mouse){
+		moveUp = TQInput_MouseLeft(0);
+		moveDown = TQInput_MouseRight(0);
+	}
+
+	if(moveUp){
 		t = isSolid(p.x+(1*2), p.y-(1*2));
 		t2 = isSolid(p.x+(6*2),p.y-(1*2));
 		p.climbPhase++;
@@ -332,10 +366,10 @@ void updateClimbing(){
 				p.x++;
 			else if(t2 && !t)
 				p.x--;
-		}		
-			
-	} 
-	if(controllerState & BTN_DOWN){
+		}
+
+	}
+	if(moveDown){
 		t = isSolid(p.x+(1*2), p.y+(8*2));
 		t2 = isSolid(p.x+(6*2),p.y+(8*2));
 		p.climbPhase++;
@@ -349,7 +383,7 @@ void updateClimbing(){
 				p.x--;
 		}
 	}
-	if((controllerState & (BTN_UP|BTN_DOWN)) == 0 && (controllerState & (BTN_LEFT|BTN_RIGHT)) != 0)
+	if(!moveUp && !moveDown && (controllerState & (BTN_LEFT|BTN_RIGHT)) != 0)
 		p.climbPhase++;
 
 	// animate climbing
@@ -374,7 +408,7 @@ void updateJumpAndFall(){
 	bool buttonPressed = buttonDown && (prevControllerState & (BTN_B|BTN_A)) == 0;
 	bool onsolid = (canStandOn(p.x + 3, p.y + 8*2) || canStandOn(p.x + 13, p.y + 8*2));//1*2,8*2,6*2,8*2
 	if(buttonPressed && onsolid && p.hasLanded){
-		TQ_triggerFx(SOUND_JUMP);//TriggerFx(SOUND_JUMP,255,1);
+		if(!demo_playing) TriggerFx(SOUND_JUMP,255,true);//TriggerFx(SOUND_JUMP,255,1);
 		p.hasLanded = 0;
 		p.vely = -33L;
 		p.jumpTimer = 0;
@@ -397,7 +431,7 @@ void updateJumpAndFall(){
 
 	// hit obstacle above?
 	uint8_t t 	= isSolid(p.x+PLAYER_LEFT_BOUNDING_X,p.y-0);
-	uint8_t t2 	= isSolid(p.x+PLAYER_RIGHT_BOUNDING_X,p.y-0); 
+	uint8_t t2 	= isSolid(p.x+PLAYER_RIGHT_BOUNDING_X,p.y-0);
 	bool solidAbove = (t || t2);
 
 	if(p.vely < 0 && solidAbove){
@@ -423,7 +457,7 @@ void updateJumpAndFall(){
 	t 	= sampleTile(p.x + PLAYER_LEFT_BOUNDING_X+0, p.y + 7*2);//5
 	t2 	= sampleTile(p.x + PLAYER_RIGHT_BOUNDING_X-1, p.y + 7*2);//10
 	bool spikes = ((t == TILE_SPIKES || t == TILE_SPIKES+1) || (t2 == TILE_SPIKES || t2 == TILE_SPIKES+1));
-	
+
 	if(p.vely > 0 && spikes)
 		hurtPlayer();
 
@@ -457,7 +491,7 @@ void updateCurrentRoom(){
 		uint8_t r = room_adjacent[2];
 		if(r != 0xff){
 			changeRoom(r);
-			p.y = ((WINDOW_Y_OFF+(NUM_TILES_Y*2))*8)-16;	
+			p.y = ((WINDOW_Y_OFF+(NUM_TILES_Y*2))*8)-16;
 		}
 	}
 
@@ -496,7 +530,7 @@ void updateScoreBar(){
 	for(uint16_t i=WINDOW_X_OFF+(WINDOW_Y_OFF*VRAM_TILES_H);i<WINDOW_X_OFF+(NUM_TILES_X*2)+(WINDOW_Y_OFF*VRAM_TILES_H);i++){
 		vram[i] = RAM_TILES_COUNT;
 		vram[i+VRAM_TILES_H] = RAM_TILES_COUNT;
-	
+
 	}
 	// update score
 	uint16_t score = p.score;
@@ -537,6 +571,10 @@ void updateScoreBar(){
 }
 
 void updateTime(){
+
+	/* A room launched from the editor is a sandbox: leave its timer untouched. */
+	if(editor_test_active)
+		return;
 
 //	if(frame & 1)//fix for 60hz
 //		return;
@@ -583,7 +621,7 @@ uint8_t pauseMenu(){
 
 //TriggerNote(3,0,9,255);
 	StopSong();
-	TQ_triggerFx(SOUND_GOLD);//TriggerFx(SOUND_GOLD,255,1);
+	if(!demo_playing) TriggerFx(SOUND_GOLD,255,true);//TriggerFx(SOUND_GOLD,255,1);
 	hideSprites(0,MAX_SPRITES);
 	WaitVsync(1);
 	uint8_t x = WINDOW_X_OFF+7;
@@ -617,7 +655,7 @@ uint8_t pauseMenu(){
 					trackNo++;
 				changed = true;
 			}
-			
+
 			if(changed){
 				if(trackNo == 1)
 					StartSong(song1);
@@ -626,14 +664,17 @@ uint8_t pauseMenu(){
 			}
 		}
 
-		if(controllerState & BTN_UP && !(prevControllerState & BTN_UP)){
+		bool pauseMouse = TQInput_IsMouse(0);
+		uint16_t pausePrev = (uint16_t)(BTN_UP | (pauseMouse ? BTN_B : 0u));
+		uint16_t pauseNext = (uint16_t)(BTN_DOWN | (pauseMouse ? BTN_A : 0u));
+		if((controllerState & pausePrev) && !(prevControllerState & pausePrev)){
 			if(cursorpos)
 				cursorpos--;
 			else
 				cursorpos = 2;
 		}
 
-		if(controllerState & BTN_DOWN && !(prevControllerState & BTN_DOWN)){
+		if((controllerState & pauseNext) && !(prevControllerState & pauseNext)){
 			if(cursorpos < 2)
 				cursorpos++;
 			else
@@ -644,14 +685,15 @@ uint8_t pauseMenu(){
 
 		if(controllerState & BTN_START && !(prevControllerState & BTN_START)){
 			if(cursorpos < 2){//resume game
-				ResumeSong();
+				if(trackNo == 1)
+					ResumeSong();
 				popWindow(x,y,w,h);
 				//if(cursorpos == 1)
 				//	StartSong((const char *)(pgm_read_word(&musicData[trackNo])));
 				return 0;
 			}else{
 				p.gameover = 1;
-				TQ_triggerFx(SOUND_HURT);
+				if(!demo_playing) TriggerFx(SOUND_HURT,255,true);
 				break;
 			}
 		}
@@ -662,4 +704,3 @@ uint8_t pauseMenu(){
 	return 1;
 
 }
-

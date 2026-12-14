@@ -1,0 +1,29 @@
+# AVR build products
+default/*.o
+default/*.elf
+default/*.hex
+default/*.eep
+default/*.lss
+default/*.map
+default/*.uze
+default/dep/
+default/obj/
+
+# Emulator/runtime scratch
+default/eeprom.bin
+default/cuzebox
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Asset dependency stamp
+data/.graphics.stamp
+
+# Generated combined packrom dependency
+default/TOORUMPK.DAT
+
+# Local emulator settings and legacy runtime scratch
+default/config.cfg
+default/cuzebox.exe
+default/_HISCORE.DAT

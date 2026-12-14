@@ -1,13 +1,13 @@
 /*
  Toorum's Quest II
  Copyright (c) 2013 Petri Hakkinen
- 
+
  Permission is hereby granted, free of charge, to any person obtaining a copy
  of this software and associated documentation files (the "Software"), to deal
  in the Software without restriction, including without limitation the rights
  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
  copies of the Software, and to permit persons to whom the Software is
- furnished to do so, subject to the following conditions: 
+ furnished to do so, subject to the following conditions:
 
  The above copyright notice and this permission notice shall be included in
  all copies or substantial portions of the Software.
@@ -26,7 +26,7 @@
 #include "gamepad.h"
 #include "videogen.h"
 #include "playroutine.h"
-#include "audio.h"
+#include <petriSoundEngine.h>
 
 PROGMEM prog_char intro1[] =
 	"OH NO!\n\n"
@@ -66,10 +66,10 @@ void textWriter(prog_char* text) {
 					ch -= '!';
 					//uint8_t tile = charToTile(ch);
 					//setTile(y * 14 + x, tile);
-			 		SetTile(y * 14 + x, ch+10);
+					SetTile(y * 14 + x, ch+10);
 					x++;
-			 	}
-			 	text++;
+				}
+				text++;
 			}
 			if(slow || ch == 0)
 				break;

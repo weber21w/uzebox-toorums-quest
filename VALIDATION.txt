@@ -1,0 +1,327 @@
+Toorum's Quest cleanup / asset recovery validation
+==================================================
+
+Baseline from uploaded prebuilt ELF
+-----------------------------------
+.text: 54048 bytes
+.data:    28 bytes
+.bss :  3763 bytes
+program image (.text + .data): 54076 bytes
+RAM image (.data + .bss):       3791 bytes
+original TOORUMQU.uze:         54588 bytes
+
+Deterministic graphics optimization
+-----------------------------------
+Original title: 214 tile IDs, 178 flash-resident tiles after 36 RAM tiles
+Cleaned title:  205 unique IDs, 169 flash-resident tiles after 36 RAM tiles
+Flash tile bytes: 11392 -> 10816
+Deterministic flash saving: 576 bytes
+First 36 SD/RAM title tiles: unchanged
+Rendered 240x208 title pixels: exact match
+
+Link-relaxation opportunity in old disassembly
+----------------------------------------------
+Absolute CALL instructions: 491
+Absolute JMP instructions :  85
+Currently in RCALL/RJMP distance range: 270 (266 CALL + 4 JMP)
+Candidate saving at 2 bytes/site: about 540 bytes
+
+The Makefile exposes `make RELAX=1` as an opt-in size pass and explicitly marks
+kernel objects non-relaxable. The actual linked saving must be measured with
+the user's AVR toolchain because the uploaded archive did not contain avr-gcc
+or the external Uzebox kernel tree.
+
+Recovered source assets
+-----------------------
+font.png    88x32   44 tiles  exact generated-byte round trip
+tiles.png   88x56   77 tiles  exact generated-byte round trip
+border.png  32x24   12 tiles  exact generated-byte round trip
+hud.png     64x40   40 tiles  exact generated-byte round trip
+sprites.png 64x40   40 tiles  exact generated-byte round trip
+intro_frame0..4.png 240x24    exact SD rendered-pixel round trips
+tesseract.png       240x48    exact SD rendered-pixel round trip
+quantum_monkey.png  240x48    exact SD rendered-pixel round trip
+title.png           240x208   exact rendered-pixel round trip
+
+song1.mid   MIDI type 0, PPQ 960; regenerates original 2895-byte raw stream
+song2.mid   MIDI type 0, PPQ 960; regenerates original 1758-byte raw stream
+song1 compressed stream: exact 2012-byte mconvert-equivalent round trip
+
+Reproducibility test
+--------------------
+Generated graphics .inc files, both raw song .inc files, compressed song1, and
+the PNG-driven graphics regions of TOORUMSQ.DAT were regenerated in a temporary
+copy and verified successfully. All eight SD-loaded intro/logo/title renderings
+remain pixel-identical to the recovered images.
+
+No gameplay source logic was changed during the asset-recovery/graphics pass;
+the later audio-backend pass makes the audio and pause-music changes documented below.
+
+Reusable Petri kernel sound engine
+----------------------------------
+The unused Toorum-specific audio shim files have been removed. The active sound implementation
+is the reusable kernel-style pair:
+
+  kernel-petri/petriSoundEngine.c
+  kernel-petri/petriSoundEngineCore.s
+
+The Toorum Makefile links these instead of uzeboxSoundEngine.c /
+uzeboxSoundEngineCore.s and uses MIXER_TYPE_CUSTOM + NO_CHANNELS=1. Petri owns
+its oscillator/player state; stock Track[], MixerStruct, stock wave tables and
+stock channel RAM are not allocated. The bundled engine is the default; selecting
+an installed kernel copy requires an explicit PETRI_ENGINE_DIR override. `make install-petri-kernel` copies the
+three Petri engine files into ../../../kernel; the project also builds from its
+bundled copy when the engine has not yet been installed.
+
+Public game code uses the normal Uzebox calls directly:
+
+  InitMusicPlayer(patches)
+  StartSong(song)
+  StopSong() / ResumeSong()
+  SetMasterVolume() / GetMasterVolume()
+  TriggerNote() / TriggerFx()
+  SetSongSpeed() / GetSongSpeed()
+  EnableSoundEngine() / DisableSoundEngine()
+  IsSongPlaying()
+
+PatchStruct is the public patch bank. Patches 0..7 are the original Toorum
+instruments and 8..11 are the four original data-driven SFX. There is no
+hard-coded Toorum SFX-number switch in the engine.
+
+Toorum regression profile
+-------------------------
+Toorum defaults to PETRI_TRACKER_SUPPORT=1, PETRI_STREAM_SUPPORT=0 and four
+voices. Its original tracker payload remains exactly 1272 bytes with SHA-256:
+
+  696f9dbd4f72431b78ca785c02f8f731bba39dc10cad52d20ae202d81d85234d
+
+Instrument waveforms remain triangle/pulse/noise and the per-channel waveform
+sets remain:
+
+  ch0 triangle/pulse/noise
+  ch1 triangle/pulse
+  ch2 triangle/pulse
+  ch3 triangle/noise
+
+The four-channel assembly path uses the 189-cycle
+Toorum synthesis path. Its two sync checkpoints remain at the same positions:
+pre/post-eq SBI begins at cycle 60 and HSync SBI begins at cycle 127. The
+original shared-LFSR/noise behavior, DDS, pulse width, vibrato, ADSR, slides,
+arpeggio, drum and volume behavior are preserved. The known out-of-range
+percussion pitch remains deterministically extended by octave doubling instead
+of relying on undefined adjacent PROGMEM bytes.
+
+Optional Petri channel profiles
+-------------------------------
+  PETRI_CHANNEL5_ENABLE=0                         4 voices (noise on 0/3), 189 cycles
+  PETRI_CHANNEL5_ENABLE=1 PETRI_CHANNEL5_NOISE=0 4 base + tone voice, 221 cycles
+  PETRI_CHANNEL5_ENABLE=1 PETRI_CHANNEL5_NOISE=1 4 base + noise-capable voice, 236 cycles
+
+The optional fifth channel is placed after both video-sync checkpoints, so its
+32-cycle tone path or 47-cycle full path extends all video phases equally. The
+assembly verifies AUDIO_OUT_HSYNC_CYCLES/AUDIO_OUT_VSYNC_CYCLES against the
+selected profile at compile time. Video modes with insufficient HSync budget
+should be rejected by the kernel HSYNC_USABLE_CYCLES guard.
+
+Petri player RAM profiles
+-------------------------
+Unused score decoders compile out. Per channel, the primary state is:
+
+  oscillator                         14 bytes
+  mix-volume byte                     1 byte
+  tracker player state               12 bytes (tracker-only total 27/channel)
+  stream player state                 7 bytes
+  stream volume + expression          2 bytes (stream-only total 24/channel)
+
+Compressed MIDI compatibility
+-----------------------------
+PETRI_STREAM_SUPPORT implements the normal Uzebox mconvert STREAM byte grammar:
+note events, program changes/patch selection, channel volume, expression, loop
+markers, song end and short/long frame delays. A stream-only Petri build takes
+the raw mconvert array directly in StartSong(song), preserving the familiar:
+
+  MIDI -> midiconv -> mconvert -> StartSong(song)
+
+A dual tracker+stream build can instead use PETRI_STREAM_SONG() to tag the
+payload format. Raw uncompressed MIDI is intentionally not parsed at runtime.
+The recovered 2012-byte song1 mconvert stream was structurally decoded by the
+validator and exercises notes, program changes, delays and termination/looping.
+
+Host/tool validation
+--------------------
+petriSoundEngine.c passes warning-clean host syntax checks for tracker-only,
+stream-only, 5-channel tone and 5-channel full-noise configurations. The Petri
+assembly successfully assembles for ATmega644 with Clang's AVR target in all
+three timing profiles (189/221/236), and tools/verify_petri_engine.py checks the
+profile arithmetic/invariants. Makefile preflight/dry-run tests also passed for
+bundled and installed-kernel Petri source selection.
+
+A final firmware link cannot be performed in this environment because the
+user's avr-gcc toolchain/external kernel tree is not installed here; final ROM/
+RAM sizes and physical timing remain to be measured with `make clean && make`
+in the user's Uzebox tree.
+
+Mouse input pass
+----------------
+PASS: tools/verify_mouse_input.py
+- stock SNES_MOUSE path disabled; CONTROLLERS_VSYNC_READ=0
+- UzeVBP 9/34/9 Wait200ns timing preserved
+- ordinary SNES joypads returned unchanged
+- gameplay X sign/magnitude + deadzone mapping verified
+- gameplay Y ignored
+- either single mouse button jumps; both buttons supply START/pause
+- ladder context: LMB=UP, RMB=DOWN
+- editor uses raw X/Y pointer; LMB paint, RMB erase
+
+Petit FatFs low-level driver compatibility
+------------------------------------------
+- Makefile auto-detects kernel/petitfatfs/diskio.c first (UzeMOD/current layout).
+- Falls back to kernel/petitfatfs/mmc.c for older Uzebox trees.
+- Both selections were exercised with Makefile preflight harnesses.
+
+
+Packrom embedded data/save payload
+------------------------------
+TOORUMPK.DAT is the build-time dependency appended to TOORUMQU.UZE at byte 61952.
+Its first 184320 bytes are the exact eight-slot TOORUMSQ.DAT game/editor image; its final
+1024 bytes are two preinitialized writable high-score sectors at logical offset
+0x2D000. All runtime seeks are rebased through SD_Seek() into TOORUMQU.UZE, so
+editor and high-score writes update preallocated sectors in place and never
+extend the SD file. The post-pack verifier checks dependency length, total UZE
+size and an exact byte-for-byte payload match.
+
+Completed editor mouse/UI pass
+------------------------------
+PASS: tools/verify_editor_input.py
+- mouse may be in P1 or P2; P2 mouse + P1 joypad remain simultaneously usable
+- full 13x9 room grid is reachable (old mouse clamp skipped the first row)
+- LMB paint / RMB erase and joypad A/Y paint / B erase preserved
+- brush previous/next, mode previous/next, time +/- and room +/- are clickable
+- SAVE / TEST / EXIT are clickable; LMB+RMB retains quick-save behavior
+- LINK mode edits W/E/N/S adjacency; -- represents 0xff/no room
+- TIME mode edits episode base time with pad and mouse
+- NAME mode is a modal mouse/pad editor and preserves the leading '.' writable marker
+- START keeps save/test; START+dpad follows links; START+L/R changes room number by one
+- START+SELECT saves and exits; TEST returns with SELECT or both mouse buttons
+- old room_adjacent[(current_room*4)+...] out-of-bounds accesses removed
+- room writer uses the real 4x128-byte room records per 512-byte PFF sector
+- enemy editor markers round-trip to the original room nibble encoding
+- missing GOLD brush restored; invalid raw TILE_WYVERN display brush removed
+- host gnu99 syntax check of the complete translation unit passes with kernel stubs
+
+
+Editor save/reload + unlimited TEST health fix
+----------------------------------------------
+PASS: tools/verify_editor_input.py
+- removed the obsolete editor_save_conversion_table; its assumed four-tile
+  grouping did not match the real tile bases (44,45,49,53,...) and corrupted
+  rooms when they were saved and reloaded
+- EditorEncodeTile() is now an explicit inverse of roomNibbleToByte[] for all
+  normal editable tiles and editor enemy markers
+- EditorLoadRoom() clears transient roomstate for the room so TEST pickups/doors
+  cannot hide underlying DAT contents on return to the editor
+- editor TEST sets editor_test_active; hurtPlayer keeps SFX, flash/invulnerability
+  and knockback but restores MAX_HEALTH and skips score loss/death
+- normal gameplay health behavior is unchanged when editor_test_active is false
+- wyvern DAT values 8/9 now retain their separate editor markers through
+  initEnemy()/EditorOverlayEnemies using the existing dir byte; runtime wyvern
+  sprite flipping remains identical, so this adds no Enemy RAM and no gameplay change
+
+High-score persistence / attract SFX pass
+-----------------------------------------
+- TOORUMQU.UZE is explicitly reopened for every score table read/write; two score sectors are preallocated at logical offset 0x2D000.
+- New scores are inserted directly at the computed rank; obsolete eighth-entry/incomplete-sort path removed.
+- Eight episode-specific 7-entry tables use 128-byte slots, four per 512-byte sector.
+- verify_highscore_demo.py simulates all 56 episode/rank insertion cases.
+- Attract/demo gameplay suppresses SFX while retaining music; title/menu/editor SFX are unchanged.
+
+Editor TEST sandbox + chrome clear fix
+--------------------------------------
+PASS: tools/verify_editor_input.py
+- editor TEST freezes the level timer and keeps health at MAX_HEALTH
+- gameover() has an editor-test backstop so timer/death paths cannot end TEST
+- FadeMusicOut() is ignored during TEST; pending fades are cancelled on entry/exit
+- master volume is restored to TQ_MASTER_VOL on return to the editor
+- if trackNo requests music and the song was stopped by a stale fade, TEST/editor restarts song1
+- editor text rows 4, 24 and 25 are cleared before redraw so shorter labels leave no stale glyphs
+
+Editor zero-extra-SRAM VRAM model / NAME frame
+----------------------------------------------
+- No duplicate 59-byte room buffer is allocated; VRAM remains the editor work buffer.
+- Painting/erasing therefore costs no additional persistent SRAM.
+- SAVE reads only each 2x2 metatile's canonical top-left VRAM entry.
+- If Mode 3 has temporarily replaced that entry with a RAM tile for the mouse/sprite
+  compositor, EditorReadMapTile() recovers the original ROM tile directly from the matching ram_tiles_restore slot.
+- All save paths restore the blinking editor cursor before scanning VRAM.
+- Existing room values 0..14 round-trip; ghost legacy marker 13 is retained in the
+  existing Enemy.oy byte, which is unused for ghosts, so no Enemy RAM is added.
+- NAME frame spans x=0..29; editable characters x=1..28 remain inside it.
+- Relative to the immediately previous packed-model build, this removes the 59-byte
+  editor_room_packed[] BSS allocation without changing RAM_TILES_COUNT.
+
+
+Packed-save/title update:
+- Title attract timeout is 30 seconds (1800 frames).
+- TOORUMPK.DAT = 184320-byte TOORUMSQ.DAT + 1024 bytes of preallocated score storage.
+- High-score writes update that final sector in-place and never extend TOORUMQU.UZE.
+- The old external _HISCORE.DAT path and one-byte active-file selector are removed.
+
+Eight-slot quest / packed-data expansion
+----------------------------------------
+PASS: tools/verify_quests.py, tools/verify_embedded_data.py, tools/verify_highscore_demo.py
+- SD_MAX_EPISODES = 8: three fixed quests + five writable editor slots.
+- TOORUMSQ.DAT is build-time only and is 184320 bytes (0x2D000), exactly the
+  0x5000 graphics/header region plus eight 0x5000 episode allocations.
+- ORIGINAL QUEST is preserved from data/quests/original_quest.bin and matches
+  the canonical Petri 15-room data already used by the modern port.
+- MAHARADJA'S REVENGE is a newly generated 16-room quest with a reversible
+  serpent route, three ladder shafts, two local key/door puzzles, enemies,
+  hazards, rewards and one reachable princess.
+- Slot 2 is generated TOORUMS RETRIBUTION (24 rooms); slots 3..7 are five identical safe blank 96-room editor workspaces.
+- TOORUMPK.DAT appends two 512-byte high-score sectors. Eight 128-byte episode
+  score slots fit four per sector, so no score list crosses a Petit FatFs write
+  boundary.
+- Runtime deploys only TOORUMQU.UZE; no loose quest DAT or _HISCORE.DAT is used.
+
+Victory time bonus pass
+-----------------------
+- Remaining victory time is consumed in 100-second, then 10-second, then 1-second chunks.
+- Score remains exactly 25 points per second.
+- 400 seconds now needs 4 updates; 762 seconds needs 15; 900 seconds needs 9.
+
+Third quest pass
+----------------
+- Slot 2 is TOORUMS RETRIBUTION, a generated 24-room four-row serpent.
+- Four local key/door puzzles, three reciprocal ladder shafts, <=4 enemies and <=8 stateful objects per room.
+- Princess is uniquely reachable in room 18.
+- Five writable editor slots remain in slots 3..7.
+
+Repository cleanup validation (2026-12-13)
+------------------------------------------
+- Removed unused root audio.c/audio.h/audio_inline.s adapters and the obsolete
+  build_toorum_kernel.py core patcher. Original audio source/license remain
+  under reference-original-audio/.
+- Build defaults to the bundled, reviewed Petri engine. An installed kernel
+  copy is selected only by an explicit PETRI_ENGINE_DIR override.
+- Restored original AVR pulse BRMI sign-bit semantics, including wraparound;
+  the previous unsigned-carry version differed for phase/width pairs spanning
+  the sign boundary. Both pulse branches retain the same cycle budget.
+- Declared the audio API in petriSoundEngine.h when NO_CHANNELS suppresses the
+  stock declarations. Implicit function declarations now fail the build.
+- Local emulator binaries/config and obsolete loose high-score files are
+  excluded from Git. Historical unpadded firmware/data pairs are excluded
+  from distribution.
+- make dist publishes only dist/TOORUMQU.UZE. packrom dependency= appends the
+  complete 185344-byte payload after the padded 60 KiB program area and
+  512-byte UZE header. Final size: 247296 bytes.
+- Default build: 56358 bytes program, 3851 bytes static SRAM (AVR GCC, Mode 3).
+- make verify includes linked AVR disassembly checks: all 65536 pulse
+  phase/width pairs per voice, plus every waveform branch's scanline timing.
+- No new hardware listening comparison was performed during this cleanup.
+- Clean Toorum builds passed for 4 voices (189 cycles) and the optional fifth
+  tone voice (221 cycles). The 236-cycle noise profile is rejected by Mode 3's
+  225-cycle guard; its misleading game shortcut was removed.
+- The reusable engine compiled with -Wall -Werror in all nine combinations
+  of 4/5-tone/5-noise voices and tracker-only/stream-only/dual decoders, using
+  Mode 1 for the engine harness. Linked pulse/timing checks passed at all
+  three cycle budgets.
