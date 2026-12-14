@@ -342,3 +342,35 @@ Automatic GitHub UZE builds
   overwrite that release, and stale main builds are skipped before publishing.
 - Release publishing is serialized. Build/test failures leave the published
   binary untouched. Generated dist/ files are no longer committed.
+
+Editor safety and HUD fixes (2026-12-14)
+---------------------------------------
+- Editor room/time sector transfers and the complete NAME dialog reserve the
+  first eight existing Mode 3 RAM tiles before reading their 512-byte sector.
+  The renderer latches the reservation at VSync and uses later tiles for the
+  pointer. Reservations are released after saving or cancelling.
+- Painting enforces four enemies and eight stateful items per room. Save and
+  TEST reject over-limit rooms, retaining pending edits for repair. The editor
+  decodes every stored enemy marker directly, including extra markers in old
+  rooms, instead of losing them through the four-actor gameplay array.
+- Rising airborne players use frame 4; apex/falling use frame 3. Climbing
+  keeps its existing frame and direction behavior.
+- The HUD caches displayed score, time/blink visibility and health. Unchanged
+  frames avoid tile rewrites and number conversion; new-game initialization
+  invalidates the cache. Timer blink, heart removal and victory countdown
+  updates remain covered.
+- -fno-common enables collection of unused tentative globals. Three unused
+  Player start-position fields were removed. The five-byte HUD cache fits
+  within the savings: default static SRAM fell from 3851 to 3847 bytes.
+- Pinned upstream CI build: program 57404 bytes; SRAM 3847 bytes. The optional
+  fifth tone voice also passes: program 57578 bytes; SRAM 3874 bytes.
+- Both profiles pass the full verification suite. New verify-runtime compiles
+  actual editor/player C functions with mocked SD/video/input and UBSan. It
+  injects sprite frames during reads, writes and NAME save/cancel, verifies all
+  four room-sector alignments and all eight episode time headers, checks room
+  limits/marker preservation, and checks HUD/animation behavior.
+- Regression tests reject deliberately reintroduced buffer, enemy-limit,
+  item-limit, airborne-frame and HUD redraw bugs. No new hardware playback
+  test was performed.
+- Distribution remains one padded 247296-byte TOORUMQU.UZE with the exact
+  185344-byte concatenated packrom dependency; no separate runtime data files.

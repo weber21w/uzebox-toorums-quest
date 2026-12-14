@@ -79,7 +79,7 @@ endif
 ## Compile options common for all C compilation units.
 CFLAGS = $(COMMON)
 CFLAGS += -Wall -gdwarf-2 -std=gnu99 -DF_CPU=28636360UL -Os -mcall-prologues -fsigned-char -ffunction-sections -fno-toplevel-reorder
-CFLAGS += -Werror=implicit-function-declaration
+CFLAGS += -Werror=implicit-function-declaration -fno-common
 CFLAGS += -fdata-sections -ffreestanding -fomit-frame-pointer -fmerge-all-constants
 CFLAGS += -MD -MP -MT $(*F).o -MF dep/$(@F).d
 CFLAGS += $(KERNEL_OPTIONS)
@@ -191,7 +191,7 @@ $(MIDI_RAW): $(MIDI_SOURCE) $(ASSET_TOOL)
 $(MUSIC_OUTPUT): $(MIDI_RAW) ../data/music-compress.cfg
 	$(UZEBIN_DIR)/mconvert ../data/music-compress.cfg
 
-.PHONY: assets quests legacy-music petri5 verify-assets verify-audio verify-mixer verify-mouse verify-editor verify-data verify-petri verify-highscore verify-quests verify-bonus verify
+.PHONY: assets quests legacy-music petri5 verify-assets verify-audio verify-mixer verify-mouse verify-editor verify-data verify-petri verify-highscore verify-quests verify-bonus verify-runtime verify
 assets: $(RESOURCES)
 
 quests: $(UZE_PAYLOAD)
@@ -235,7 +235,10 @@ verify-quests: $(UZE_PAYLOAD)
 verify-bonus:
 	$(PYTHON) ../tools/verify_win_bonus.py
 
-verify: verify-assets verify-audio verify-mixer verify-mouse verify-editor verify-data verify-petri verify-highscore verify-quests verify-bonus
+verify-runtime: $(UZE_PAYLOAD)
+	$(PYTHON) ../tools/verify_runtime.py
+
+verify: verify-runtime verify-assets verify-audio verify-mixer verify-mouse verify-editor verify-data verify-petri verify-highscore verify-quests verify-bonus
 
 ## Compile Kernel files
 

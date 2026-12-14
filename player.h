@@ -1,6 +1,13 @@
 #define PLAYER_LEFT_BOUNDING_X		6
 #define PLAYER_RIGHT_BOUNDING_X		9
 
+/* Health 0xff invalidates the complete HUD after a new game or TEST. The
+ * time cache uses 0xffff for the hidden phase of the low-time blink. */
+static uint16_t hud_score;
+static uint16_t hud_time;
+static uint8_t hud_health = 0xff;
+
+
 int16_t constrain(int16_t x, int16_t a, int16_t b){
 	if(x > a && x < b)
 		return x;
@@ -35,6 +42,8 @@ bool canStandOn(uint8_t x, uint8_t y){//FALLING
 }
 
 void initPlayer(){
+
+	hud_health = 0xff;
 
 	p.frame = 0;//TILE_PLAYER_RIGHT;
 	p.x = (4*16);
@@ -98,15 +107,8 @@ void updatePlayer(){
 	bool flip = (p.dir == 1);
 
 	if(!p.gameover){
-		if(p.airBorne){
-			if(p.vely < 0)
-			p.frame = 4;//(p.dir < 0 ? 4 : 0);
-		else if(p.vely>>5 > 0)
-			p.frame = 3;//(p.dir < 0 ? 3 : 1);
-		//else if(p.vely > 0)//peak of jump?
-		//	p.frame = 2;
-		p.frame = 3;
-		}
+		if(p.airBorne)
+			p.frame = (p.vely < 0) ? 4 : 3;
 
 		if(p.climbing){
 			p.frame = 5;
@@ -522,52 +524,55 @@ void updateHurt(){
 
 }
 
+static void ClearScoreBarSection(uint8_t offset, uint8_t width){
+	uint16_t voff = WINDOW_X_OFF+(WINDOW_Y_OFF*VRAM_TILES_H)+offset;
+	for(uint8_t i=0;i<width;i++){
+		vram[voff+i] = RAM_TILES_COUNT;
+		vram[voff+i+VRAM_TILES_H] = RAM_TILES_COUNT;
+	}
+}
+
 void updateScoreBar(){
+	bool redraw = (hud_health == 0xff);
+	if(redraw)
+		ClearScoreBarSection(0,NUM_TILES_X*2);
 
-//	if(!(frame & 1))//save some cycles
-//		return;
-
-	for(uint16_t i=WINDOW_X_OFF+(WINDOW_Y_OFF*VRAM_TILES_H);i<WINDOW_X_OFF+(NUM_TILES_X*2)+(WINDOW_Y_OFF*VRAM_TILES_H);i++){
-		vram[i] = RAM_TILES_COUNT;
-		vram[i+VRAM_TILES_H] = RAM_TILES_COUNT;
-
-	}
-	// update score
-	uint16_t score = p.score;
-
-	uint16_t s = 10000;
-//	bool drew_nonzero = false;
-	for(uint8_t i=0;i<5;i++){
-		uint8_t n = score / s;
-		score -= n * s;
-		s /= 10;
-//		if(n)
-//			drew_nonzero = 1;
-//		else if(!drew_nonzero && i<4)
-//			continue;
-
-		SetMapTile(WINDOW_X_OFF+(i<<1), WINDOW_Y_OFF, FIRST_HUD_TILE+(n<<2));
-	}
-
-
-	// update time
-	uint32_t time = p.time >> 8;
-	if(time >= TIME_SPEEDUP || (p.time & 127) <= 64 || p.gameover){
-		s = 100;
-		for(uint8_t i = 0; i < 3; i++){
-			uint8_t n = time / s;
-			time -= n * s;
-			s /= 10;
-
-
-			SetMapTile(WINDOW_X_OFF+12+(i<<1), WINDOW_Y_OFF, FIRST_HUD_TILE+(n<<2));
+	if(redraw || hud_score != p.score){
+		uint16_t score = p.score;
+		uint16_t divisor = 10000;
+		if(!redraw) ClearScoreBarSection(0,10);
+		for(uint8_t i=0;i<5;i++){
+			uint8_t digit = score / divisor;
+			score -= digit * divisor;
+			divisor /= 10;
+			SetMapTile(WINDOW_X_OFF+(i<<1),WINDOW_Y_OFF,FIRST_HUD_TILE+(digit<<2));
 		}
+		hud_score = p.score;
 	}
 
-	// update hearts
-	for(uint8_t i = 0; i < p.health; i++)
-		SetMapTile(WINDOW_X_OFF+(24-(i<<1)), WINDOW_Y_OFF, TILE_HEART_BIG);
+	uint16_t time = (uint16_t)(p.time >> 8);
+	bool visible = time >= TIME_SPEEDUP || (p.time & 127) <= 64 || p.gameover;
+	uint16_t timeKey = visible ? time : 0xffff;
+	if(redraw || hud_time != timeKey){
+		if(!redraw) ClearScoreBarSection(12,6);
+		if(visible){
+			uint16_t divisor = 100;
+			for(uint8_t i=0;i<3;i++){
+				uint8_t digit = time / divisor;
+				time -= digit * divisor;
+				divisor /= 10;
+				SetMapTile(WINDOW_X_OFF+12+(i<<1),WINDOW_Y_OFF,FIRST_HUD_TILE+(digit<<2));
+			}
+		}
+		hud_time = timeKey;
+	}
 
+	if(redraw || hud_health != p.health){
+		if(!redraw) ClearScoreBarSection(20,6);
+		for(uint8_t i=0;i<p.health;i++)
+			SetMapTile(WINDOW_X_OFF+(24-(i<<1)),WINDOW_Y_OFF,TILE_HEART_BIG);
+		hud_health = p.health;
+	}
 }
 
 void updateTime(){

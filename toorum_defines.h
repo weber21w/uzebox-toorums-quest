@@ -175,8 +175,6 @@ typedef struct{
 	uint8_t		climbPhase;
 	uint8_t		hurtTimer;
 	uint8_t		gameover;			// 0 = game not over, 1 = game over, 2 = game won
-	uint8_t		startRoom;
-	uint8_t		startX, startY;
 }Player;
 
 

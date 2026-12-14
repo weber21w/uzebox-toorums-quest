@@ -104,6 +104,11 @@ used simultaneously. The full 13x9 room grid is editable with LMB paint/RMB
 erase, while clickable controls select brush, mode, time, room, save, test and
 exit. LINK, TIME and NAME modes are functional rather than placeholders.
 
+Painting enforces the engine's limits of four enemies and eight stateful items
+(keys, doors, gold and hearts) per room. `LIMIT 4 ENEMIES 8 ITEMS` explains a
+rejected placement. Older over-limit rooms retain every marker in the editor;
+remove the extras before saving or testing them.
+
 `TEST` saves first and runs the selected room; SELECT or both mouse buttons
 returns to the editor. Room data is written as the actual 4x128-byte-per-sector
 DAT layout, and episode-name/time edits update the embedded DAT header. See
@@ -131,7 +136,18 @@ replaced that VRAM entry with a RAM tile for the mouse/sprite compositor, the
 editor recovers the underlying ROM tile directly from ram_tiles_restore[ramTile] before encoding
 the DAT value. The episode-name dialog uses the full 30-tile width so all 28
 editable name characters are inside the frame instead of overwriting its side
-tiles.
+tiles. Room/time saves and the complete NAME dialog reserve the first eight
+existing RAM tiles for their 512-byte SD sector, keeping pointer rendering
+outside that buffer. The reservation ends after each operation.
+
+The gameplay HUD redraws score, timer and hearts only when their displayed
+values change, including low-time blinking and game-over visibility. A new
+game invalidates the cache so a cleared screen always gets a complete HUD.
+
+`make verify` also runs the actual editor/player C functions in a host fixture
+with simulated sprite interrupts during sector I/O and the name dialog. It
+checks room limits, lossless marker loading, HUD updates and jump animation.
+The host compiler (`cc`) and its undefined-behavior sanitizer are required.
 
 ## License and credits
 

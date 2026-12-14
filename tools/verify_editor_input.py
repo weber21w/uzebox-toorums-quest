@@ -68,7 +68,7 @@ assert 'raw < RAM_TILES_COUNT' in reader
 assert 'ram_tiles_restore[raw].addr == &vram[voff]' in reader
 assert 'raw = ram_tiles_restore[raw].tileIndex;' in reader
 assert 'raw-RAM_TILES_COUNT' in reader
-save = game[game.index('static void EditorSaveRoomData'):game.index('static void EditorWriteTime')]
+save = game[game.index('static bool EditorSaveRoomData'):game.index('static void EditorWriteTime')]
 assert 'ram_tiles[roff++] = EditorEncodeTile(EditorReadMapTile(voff));' in save
 assert 'editor_save_conversion_table' not in defs
 encode_cases = {
@@ -114,7 +114,20 @@ assert 'e->dir = wyvern_editor_up ? -1' in enemy
 assert '(e->type == ENEMY_WYVERN) ? 1 : (e->dir == 1)' in enemy
 assert 'ghost_editor_second = (tile == TILE_GHOST_LEFT_2ND)' in enemy
 assert '(ghost_editor_second ? 1u : 0u)' in enemy
-assert 'if(enemies[e].oy)' in game and 'et = TILE_GHOST_LEFT_2ND;' in game
+# The editor now renders the decoded source markers directly, so rooms above
+# the gameplay actor limit can be repaired without dropping their extra tiles.
+load = game[game.index('static void EditorLoadRoom'):game.index('static void EditorBeginSectorBuffer')]
+assert 'RamifyRoom(room);' in load and 'initRoom(room);' not in load
+for source, marker in {
+    'TILE_WYVERN': 'TILE_WYVERN_MOVE_DOWN',
+    'TILE_WYVERN_2ND': 'TILE_WYVERN_MOVE_UP',
+    'TILE_GHOST_LEFT': 'TILE_GHOST_MOVE_LEFT',
+    'TILE_GHOST_RIGHT': 'TILE_GHOST_MOVE_RIGHT',
+}.items():
+    assert f'case {source}: tile = {marker};' in load
+assert 'EditorCanPlaceTile(cursorx,cursory,tile_under,brush)' in game
+assert 'if(doTest && !EditorRoomWithinLimits())' in game
+assert 'if(!EditorSaveRoomData(current_room,room_adjacent))' in game
 
 # Editor TEST is a sandbox: hurt feedback remains, but health/time cannot end
 # the test and any pending music fade is cancelled before returning to edit.

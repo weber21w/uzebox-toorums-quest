@@ -82,3 +82,13 @@ duplicate room buffer. SAVE reads each 2x2 metatile's canonical top-left tile;
 if the mouse/sprite compositor has temporarily substituted a RAM tile there,
 it recovers the underlying ROM tile through ram_tiles_restore before encoding
 the DAT value.
+
+Room painting is limited to four enemies and eight keys/doors/gold/hearts in
+each room, matching gameplay storage. A rejected addition shows
+`LIMIT 4 ENEMIES 8 ITEMS`. Replacing an object within the same category and
+erasing are allowed, so older over-limit rooms can be repaired. All stored
+enemy markers stay visible; saving/testing waits until the room fits.
+
+The room/time save helpers and the complete NAME dialog reserve eight existing
+RAM tiles for their SD-sector buffer. Pointer rendering uses the remaining
+tiles, so it cannot overwrite room data or episode headers during VSync.

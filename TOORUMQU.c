@@ -274,6 +274,7 @@ void UzeboxIntro(){
 #define EDITOR_MOUSE_NONE 0xffu
 #define EDITOR_ROOM_ROWS (NUM_TILES_Y-1u)
 #define EDITOR_NAME_LAST 28u
+static const char editor_limit_message[] PROGMEM = "LIMIT 4 ENEMIES 8 ITEMS";
 /* The editor deliberately uses VRAM itself as the 13x9 room work buffer.
  * SRAM is too tight for a duplicate logical room array.  In Mode 3, a VRAM
  * value below RAM_TILES_COUNT is also the index of its ram_tiles_restore[]
@@ -390,33 +391,91 @@ static uint8_t EditorEncodeTile(uint8_t tile){
 	}
 }
 
-static void EditorOverlayEnemies(void){
-	for(uint8_t e=0;e<numEnemies;e++){
-		uint8_t et;
-		if(enemies[e].type == ENEMY_GHOST){
-			/* oy is unused by ghosts.  initEnemy() uses 1 here to preserve the
-			 * legacy raw value 13 without spending another byte of Enemy RAM. */
-			if(enemies[e].oy)
-				et = TILE_GHOST_LEFT_2ND;
-			else
-				et = (enemies[e].dir < 0) ? TILE_GHOST_MOVE_LEFT : TILE_GHOST_MOVE_RIGHT;
-		}else
-			et = (enemies[e].dir < 0) ? TILE_WYVERN_MOVE_UP : TILE_WYVERN_MOVE_DOWN;
-		SetMapTile(WINDOW_X_OFF+(enemies[e].x>>3)-2,
-			WINDOW_Y_OFF+2+(enemies[e].y>>3)-5,et);
+/* Keep all stored markers visible, including excess enemies in older rooms.
+ * Gameplay's four-actor limit must not discard tiles while editing. */
+static void EditorLoadRoom(uint8_t room){
+	roomstate[room] = 0;
+	RamifyRoom(room);
+	for(uint8_t i=0;i<4;i++)
+		room_adjacent[i] = ram_tiles[117u+i];
+	uint8_t roff = 0;
+	for(uint8_t y=0;y<EDITOR_ROOM_ROWS;y++){
+		for(uint8_t x=0;x<NUM_TILES_X;x++){
+			uint8_t tile = ram_tiles[roff++];
+			switch(tile){
+				case TILE_WYVERN: tile = TILE_WYVERN_MOVE_DOWN; break;
+				case TILE_WYVERN_2ND: tile = TILE_WYVERN_MOVE_UP; break;
+				case TILE_GHOST_LEFT: tile = TILE_GHOST_MOVE_LEFT; break;
+				case TILE_GHOST_RIGHT: tile = TILE_GHOST_MOVE_RIGHT; break;
+			}
+			SetMapTile(WINDOW_X_OFF+(x*2),WINDOW_Y_OFF+2+(y*2),tile);
+		}
 	}
 }
 
-static void EditorLoadRoom(uint8_t room){
-	/* The editor must always show the bytes currently stored in the DAT, not
-	 * transient gameplay removal state left behind by TEST.  VRAM itself is
-	 * the editor's work buffer; no duplicate room array is allocated. */
-	roomstate[room] = 0;
-	initRoom(room);
-	EditorOverlayEnemies();
+/* Mode 3 may redraw the mouse pointer during any SD transfer or name-dialog
+ * frame. Reserve the first sector's eight RAM tiles before using that buffer.
+ * Wait for the renderer to latch the new allocation boundary. */
+static void EditorBeginSectorBuffer(void){
+	SetUserRamTilesCount(SD_SECTOR_SIZE/(TILE_WIDTH*TILE_HEIGHT));
+	WaitVsync(1);
 }
 
-static void EditorSaveRoomData(uint8_t room, const uint8_t links[4]){
+static void EditorEndSectorBuffer(void){
+	SetUserRamTilesCount(0);
+}
+
+static uint8_t EditorTileGroup(uint8_t tile){
+	switch(EditorEncodeTile(tile)){
+		case 3: case 5: case 7: case 14: return 1; /* roomstate items */
+		case 8: case 9: case 11: case 12: case 13: return 2; /* enemies */
+		default: return 0;
+	}
+}
+
+static bool EditorCanPlaceTile(uint8_t cx, uint8_t cy, uint8_t oldTile, uint8_t tile){
+	uint8_t group = EditorTileGroup(tile);
+	/* Erasing and replacing within a group remain possible even in an older
+	 * over-limit room, so the user can repair it without losing markers. */
+	if(!group || group == EditorTileGroup(oldTile))
+		return true;
+	uint8_t limit = (group == 2) ? MAX_ENEMIES : 8u;
+	uint8_t count = 0;
+	uint16_t voff = ((WINDOW_Y_OFF+2)*VRAM_TILES_H)+WINDOW_X_OFF;
+	for(uint8_t y=0;y<EDITOR_ROOM_ROWS;y++){
+		for(uint8_t x=0;x<NUM_TILES_X;x++){
+			if((x != cx || y != cy) && EditorTileGroup(EditorReadMapTile(voff)) == group){
+				if(++count >= limit)
+					return false;
+			}
+			voff += 2;
+		}
+		voff += (VRAM_TILES_H*2)-(NUM_TILES_X*2);
+	}
+	return true;
+}
+
+static bool EditorRoomWithinLimits(void){
+	uint8_t enemies = 0;
+	uint8_t items = 0;
+	uint16_t voff = ((WINDOW_Y_OFF+2)*VRAM_TILES_H)+WINDOW_X_OFF;
+	for(uint8_t y=0;y<EDITOR_ROOM_ROWS;y++){
+		for(uint8_t x=0;x<NUM_TILES_X;x++){
+			uint8_t group = EditorTileGroup(EditorReadMapTile(voff));
+			if((group == 2 && ++enemies > MAX_ENEMIES) || (group == 1 && ++items > 8u))
+				return false;
+			voff += 2;
+		}
+		voff += (VRAM_TILES_H*2)-(NUM_TILES_X*2);
+	}
+	return true;
+}
+
+static bool EditorSaveRoomData(uint8_t room, const uint8_t links[4]){
+	if(!EditorRoomWithinLimits()){
+		drawText(2,24,editor_limit_message);
+		return false;
+	}
 	FRESULT res;
 	WORD br;
 	uint32_t roomOffset = SD_FIRST_EPISODE_OFFSET +
@@ -424,6 +483,7 @@ static void EditorSaveRoomData(uint8_t room, const uint8_t links[4]){
 	uint32_t sectorOffset = roomOffset & ~(SD_SECTOR_SIZE-1UL);
 	uint16_t inset = (uint16_t)(roomOffset & (SD_SECTOR_SIZE-1UL));
 
+	EditorBeginSectorBuffer();
 	res = SD_Seek(sectorOffset);
 	res |= pf_read((BYTE *)ram_tiles,SD_SECTOR_SIZE,&br);
 	if(res || br != SD_SECTOR_SIZE)
@@ -447,6 +507,8 @@ static void EditorSaveRoomData(uint8_t room, const uint8_t links[4]){
 	res |= pf_write(0,0,0);
 	if(res || br != SD_SECTOR_SIZE)
 		SD_Crash(8,5);
+	EditorEndSectorBuffer();
+	return true;
 }
 
 static void EditorWriteTime(uint16_t time){
@@ -454,6 +516,7 @@ static void EditorWriteTime(uint16_t time){
 	WORD br;
 	uint16_t off = (uint16_t)(sd_episode*32u)+30u;
 
+	EditorBeginSectorBuffer();
 	res = SD_Seek(SD_EPISODE_HEADER_OFFSET);
 	res |= pf_read((BYTE *)ram_tiles,SD_SECTOR_SIZE,&br);
 	if(res || br != SD_SECTOR_SIZE)
@@ -466,6 +529,7 @@ static void EditorWriteTime(uint16_t time){
 	if(res || br != SD_SECTOR_SIZE)
 		SD_Crash(8,5);
 	episode_base_time_limit = time;
+	EditorEndSectorBuffer();
 }
 
 static uint8_t EditorCycleChar(uint8_t ch, bool forward){
@@ -505,6 +569,7 @@ static bool EditorEditName(void){
 	SetTileTable(font_tiles);
 	font_tile_offset = 0;
 
+	EditorBeginSectorBuffer();
 	res = SD_Seek(SD_EPISODE_HEADER_OFFSET);
 	res |= pf_read((BYTE *)ram_tiles,SD_SECTOR_SIZE,&br);
 	if(res || br != SD_SECTOR_SIZE)
@@ -596,6 +661,7 @@ static bool EditorEditName(void){
 
 	FadeOut(1,true);
 	hideSprites(0,MAX_SPRITES);
+	EditorEndSectorBuffer();
 	return save;
 }
 
@@ -811,21 +877,19 @@ void Editor(){
 		if(mode == EDITOR_MODE_TILE){
 			SetMapTile(WINDOW_X_OFF+(cursorx*2),WINDOW_Y_OFF+2+(cursory*2),
 				(flash < 7) ? brush : FIRST_MAP_TILE);
-			if(overMap && mouseLeft){
-				SetMapTile(WINDOW_X_OFF+(cursorx*2),WINDOW_Y_OFF+2+(cursory*2),brush);
-				tile_under = brush;
-				roomModified = true;
-			}else if(overMap && mouseRight){
-				SetMapTile(WINDOW_X_OFF+(cursorx*2),WINDOW_Y_OFF+2+(cursory*2),FIRST_MAP_TILE);
-				tile_under = FIRST_MAP_TILE;
-				roomModified = true;
+			if((overMap && mouseLeft) || (pad && (controllerState & (BTN_A|BTN_Y)))){
+				if(EditorCanPlaceTile(cursorx,cursory,tile_under,brush)){
+					SetMapTile(WINDOW_X_OFF+(cursorx*2),WINDOW_Y_OFF+2+(cursory*2),brush);
+					tile_under = brush;
+					roomModified = true;
+				}else{
+					SetMapTile(WINDOW_X_OFF+(cursorx*2),WINDOW_Y_OFF+2+(cursory*2),tile_under);
+					drawText(2,24,editor_limit_message);
+					if(leftClick || (pad && !(prevControllerState & (BTN_A|BTN_Y))))
+						TriggerFx(SOUND_HURT,255,true);
+				}
 			}
-			if(pad && (controllerState & (BTN_A|BTN_Y))){
-				SetMapTile(WINDOW_X_OFF+(cursorx*2),WINDOW_Y_OFF+2+(cursory*2),brush);
-				tile_under = brush;
-				roomModified = true;
-			}
-			if(pad && (controllerState & BTN_B)){
+			if((overMap && mouseRight) || (pad && (controllerState & BTN_B))){
 				SetMapTile(WINDOW_X_OFF+(cursorx*2),WINDOW_Y_OFF+2+(cursory*2),FIRST_MAP_TILE);
 				tile_under = FIRST_MAP_TILE;
 				roomModified = true;
@@ -843,13 +907,21 @@ void Editor(){
 			if(++mode >= EDITOR_MODE_COUNT) mode = 0;
 		}else if(leftClick && EditorHit(21,4,1,1,mx,my)){
 			SetMapTile(WINDOW_X_OFF+(cursorx*2),WINDOW_Y_OFF+2+(cursory*2),tile_under);
-			if(roomModified){ EditorSaveRoomData(current_room,room_adjacent); roomModified = false; }
+			if(roomModified){
+				if(!EditorSaveRoomData(current_room,room_adjacent))
+					continue;
+				roomModified = false;
+			}
 			current_room = current_room ? current_room-1u : MAX_ROOMS-1u;
 			EditorLoadRoom(current_room);
 			tile_under = GetTile(WINDOW_X_OFF+(cursorx*2),WINDOW_Y_OFF+2+(cursory*2));
 		}else if(leftClick && EditorHit(24,4,1,1,mx,my)){
 			SetMapTile(WINDOW_X_OFF+(cursorx*2),WINDOW_Y_OFF+2+(cursory*2),tile_under);
-			if(roomModified){ EditorSaveRoomData(current_room,room_adjacent); roomModified = false; }
+			if(roomModified){
+				if(!EditorSaveRoomData(current_room,room_adjacent))
+					continue;
+				roomModified = false;
+			}
 			if(++current_room >= MAX_ROOMS) current_room = 0;
 			EditorLoadRoom(current_room);
 			tile_under = GetTile(WINDOW_X_OFF+(cursorx*2),WINDOW_Y_OFF+2+(cursory*2));
@@ -904,7 +976,11 @@ void Editor(){
 		}
 		if(mode == EDITOR_MODE_NAME){
 			SetMapTile(WINDOW_X_OFF+(cursorx*2),WINDOW_Y_OFF+2+(cursory*2),tile_under);
-			if(roomModified){ EditorSaveRoomData(current_room,room_adjacent); roomModified = false; }
+			if(roomModified){
+				if(!EditorSaveRoomData(current_room,room_adjacent))
+					continue;
+				roomModified = false;
+			}
 			if(timeModified){ EditorWriteTime(editorTime); timeModified = false; }
 			EditorEditName();
 			ClearVram();
@@ -936,7 +1012,11 @@ void Editor(){
 			}
 			if(nav){
 				SetMapTile(WINDOW_X_OFF+(cursorx*2),WINDOW_Y_OFF+2+(cursory*2),tile_under);
-				if(roomModified){ EditorSaveRoomData(current_room,room_adjacent); roomModified = false; }
+				if(roomModified){
+					if(!EditorSaveRoomData(current_room,room_adjacent))
+						continue;
+					roomModified = false;
+				}
 				current_room = nextRoom;
 				EditorLoadRoom(current_room);
 				tile_under = GetTile(WINDOW_X_OFF+(cursorx*2),WINDOW_Y_OFF+2+(cursory*2));
@@ -949,7 +1029,15 @@ void Editor(){
 
 		if(doSave || doTest || doExit){
 			SetMapTile(WINDOW_X_OFF+(cursorx*2),WINDOW_Y_OFF+2+(cursory*2),tile_under);
-			if(roomModified){ EditorSaveRoomData(current_room,room_adjacent); roomModified = false; }
+			if(doTest && !EditorRoomWithinLimits()){
+				drawText(2,24,editor_limit_message);
+				continue;
+			}
+			if(roomModified){
+				if(!EditorSaveRoomData(current_room,room_adjacent))
+					continue;
+				roomModified = false;
+			}
 			if(timeModified){ EditorWriteTime(editorTime); timeModified = false; }
 			if(doExit)
 				break;
