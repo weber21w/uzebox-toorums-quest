@@ -758,6 +758,11 @@ static void petri_update_sounds(void)
 /* Uzebox sound API. The public calls are the normal kernel interface.       */
 /* ------------------------------------------------------------------------- */
 
+void InitCustomMixer(void)
+{
+    petri_reset_audio_channels();
+}
+
 void InitMusicPlayer(const struct PatchStruct *patches)
 {
     petri_patch_bank = patches;

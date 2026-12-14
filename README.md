@@ -4,9 +4,27 @@ This tree preserves the uploaded game while restoring editable graphics/MIDI
 sources and using the reusable kernel-style Petri sound engine derived from the
 original Toorum's Quest II tracker and synthesizer.
 
-[Download TOORUMQU.UZE](dist/TOORUMQU.UZE) and copy it to the SD card.
+[Download the latest TOORUMQU.UZE](https://github.com/weber21w/uzebox-toorums-quest/releases/download/latest/TOORUMQU.UZE) and copy it to the SD card.
 Keep that filename exactly: the game reads its embedded assets and writes
 editor rooms/high scores inside the same file. Only this one file is needed.
+
+## Automatic downloads
+
+Every branch push builds and verifies a fresh single-file UZE in GitHub Actions.
+Successful builds of the current `main` commit also update the `latest` GitHub
+release, so the download link above stays the same. Failed builds leave the
+previous published binary in place. Each run also has its own UZE artifact.
+
+CI uses AVR GCC 5.4.0 and pins the unmodified Uzebox kernel and `packrom` to
+commit `0d8af44811514105144bc61417394fdc4d13cdef`. The same build can be run locally:
+
+```sh
+bash .github/scripts/build.sh /path/to/uzebox
+```
+
+Generated `dist/` binaries are excluded from Git; the release link is the
+automatically refreshed download. CI also runs on pull requests and can be
+started manually from the repository's Actions tab.
 
 ## Build
 

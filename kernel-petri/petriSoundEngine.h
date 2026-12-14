@@ -168,6 +168,9 @@ extern volatile uint16_t petri_noise;
 extern volatile uint8_t petri_mix_volume[PETRI_OSCILLATORS];
 extern volatile uint8_t sound_enabled;
 
+/* Upstream custom-mixer startup hook, called before interrupts are enabled. */
+void InitCustomMixer(void);
+
 /* Called once per VSync by petriSoundEngineCore.s. */
 void ProcessMusic(void);
 

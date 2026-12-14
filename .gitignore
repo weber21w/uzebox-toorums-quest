@@ -27,3 +27,6 @@ default/TOORUMPK.DAT
 default/config.cfg
 default/cuzebox.exe
 default/_HISCORE.DAT
+
+# Fresh binaries are published by GitHub Actions, not committed.
+/dist/

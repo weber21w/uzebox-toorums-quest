@@ -43,6 +43,10 @@ uzeboxSoundEngine.o
 uzeboxSoundEngineCore.o
 ```
 
+The engine exports the upstream `InitCustomMixer()` startup hook as well as
+`update_sound` and `process_music`. The kernel calls the startup hook before
+enabling interrupts; the game then supplies patches through `InitMusicPlayer()`.
+
 The kernel must use its native custom-mixer mode:
 
 ```text

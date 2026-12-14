@@ -325,3 +325,20 @@ Repository cleanup validation (2026-12-13)
   of 4/5-tone/5-noise voices and tracker-only/stream-only/dual decoders, using
   Mode 1 for the engine harness. Linked pulse/timing checks passed at all
   three cycle budgets.
+
+Automatic GitHub UZE builds
+----------------------------
+- .github/workflows/build.yml builds each branch push, pull request and manual
+  run using AVR GCC 5.4.0 on Ubuntu 22.04.
+- Kernel and packrom are built from the published, unmodified Uzebox commit
+  0d8af44811514105144bc61417394fdc4d13cdef. Petri implements its InitCustomMixer
+  startup hook; game patch/player initialization is still InitMusicPlayer.
+- .github/scripts/build.sh performs a clean build, the full make verify suite
+  and make dist. A clean local run against that exact dependency passed.
+- Upstream-kernel build: 56544 bytes program, 3851 bytes static SRAM; padded
+  UZE remains 247296 bytes with the complete 185344-byte embedded payload.
+- Each run uploads the single UZE. Successful current-main builds refresh the
+  latest release and check its uploaded SHA-256. Branch/PR builds cannot
+  overwrite that release, and stale main builds are skipped before publishing.
+- Release publishing is serialized. Build/test failures leave the published
+  binary untouched. Generated dist/ files are no longer committed.
