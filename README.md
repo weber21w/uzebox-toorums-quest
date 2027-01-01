@@ -8,6 +8,10 @@ original Toorum's Quest II tracker and synthesizer.
 Keep that filename exactly: the game reads its embedded assets and writes
 editor rooms/high scores inside the same file. Only this one file is needed.
 
+`make -C default clean` removes intermediate objects, generated VM files and
+Python caches, including leftovers from older audio builds. It keeps the latest
+`dist/TOORUMQU.UZE`, source assets and local emulator settings/save data.
+
 ## Automatic downloads
 
 Every branch push builds and verifies a fresh single-file UZE in GitHub Actions.

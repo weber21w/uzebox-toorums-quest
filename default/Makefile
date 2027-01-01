@@ -136,9 +136,6 @@ endif
 
 OBJECTS = uzeboxVideoEngineCore.o uzeboxCore.o petriSoundEngine.o petriSoundEngineCore.o uzeboxVideoEngine.o $(PFF_DISK_OBJECT) pff.o toorumInput.o $(COPROC_OBJECTS) $(GAME).o
 
-## Objects explicitly added by the user
-LINKONLYOBJECTS =
-
 ## Include Directories
 INCLUDES = -I"$(KERNEL_DIR)" -I"$(PETRI_ENGINE_DIR)"
 INCLUDES += -I../audio-coproc
@@ -150,8 +147,6 @@ PNG_SOURCES = ../data/png/font.png ../data/png/tiles.png ../data/png/border.png 
               ../data/png/intro_frame2.png ../data/png/intro_frame3.png \
               ../data/png/intro_frame4.png ../data/png/tesseract.png \
               ../data/png/quantum_monkey.png
-GRAPHICS_OUTPUTS = ../data/font.inc ../data/tiles.inc ../data/border.inc \
-                   ../data/hud.inc ../data/sprites.inc ../data/title.inc TOORUMSQ.DAT
 GRAPHICS_STAMP = ../data/.graphics.stamp
 MIDI_SOURCE = ../data/midi/song1.mid
 MIDI_RAW = ../data/midiconv-output/song1.inc
@@ -300,7 +295,7 @@ $(GAME).o: ../$(GAME).c ../input/toorum_input.h $(GRAPHICS_STAMP) $(PETRI_ENGINE
 
 ##Link
 $(TARGET): $(OBJECTS)
-	 $(CC) $(LDFLAGS) $(OBJECTS) $(LINKONLYOBJECTS) $(LIBDIRS) $(LIBS) -o $(TARGET)
+	 $(CC) $(LDFLAGS) $(OBJECTS) $(LIBDIRS) $(LIBS) -o $(TARGET)
 
 %.hex: $(TARGET)
 	avr-objcopy -O ihex $(HEX_FLASH_FLAGS)  $< $@
@@ -327,8 +322,9 @@ size: ${TARGET}
 ## Clean target
 .PHONY: clean
 clean:
-	-rm -rf $(OBJECTS) mmc.o diskio.o $(TARGET) $(GAME).hex $(GAME).eep $(GAME).lss $(GAME).map $(GAME).uze $(UZE_PAYLOAD) dep obj
+	-rm -rf *.o $(TARGET) $(GAME).hex $(GAME).eep $(GAME).lss $(GAME).map $(GAME).uze $(UZE_PAYLOAD) dep obj
 	-rm -f ../audio-coproc/player.code.bin ../audio-coproc/player.data.bin ../audio-coproc/player.h ../audio-coproc/player.map
+	-rm -rf ../tools/__pycache__ ../tools/vmcc/__pycache__
 
 
 ## Dependency directory / generated dependency files
