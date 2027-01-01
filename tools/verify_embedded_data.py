@@ -41,9 +41,12 @@ def main():
                 require(False,f'unrebased pf_lseek remains in {name}: {line.strip()}')
 
     require(dat.stat().st_size==GAME_DATA_SIZE,f'TOORUMSQ.DAT must be {GAME_DATA_SIZE} bytes')
-    require(payload.stat().st_size==PAYLOAD_SIZE,f'TOORUMPK.DAT must be {PAYLOAD_SIZE} bytes')
+    vm = (ROOT/'audio-coproc/player.code.bin').read_bytes() + (ROOT/'audio-coproc/player.data.bin').read_bytes()
+    vm += bytes(-len(vm) % 512)
+    require(payload.stat().st_size==PAYLOAD_SIZE+len(vm),'coprocessor payload size mismatch')
     raw_dat=dat.read_bytes(); raw_payload=payload.read_bytes()
     require(raw_payload[:GAME_DATA_SIZE]==raw_dat,'combined payload does not begin with exact game DAT')
+    require(raw_payload[PAYLOAD_SIZE:]==vm,'coprocessor player is not embedded after the score sectors')
     score=raw_payload[GAME_DATA_SIZE:]
     require(score[510:512]==b'TQ' and score[1022:1024]==b'TQ','score sector signatures missing')
     episode_end=0x5000 + EPISODES*0x5000

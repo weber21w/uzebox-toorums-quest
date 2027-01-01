@@ -96,12 +96,30 @@ static const int8_t petri_arpeggios[] PROGMEM = {
 };
 #endif
 
+#if PETRI_COPROC
+/* Playback is entirely on the ESP in enhanced mode. Share its UART ring with
+ * the inactive native player instead of taking RAM tiles away from sprites. */
+union {
+    struct {
+        volatile PetriOscillator osc[4];
+        volatile uint8_t volume[4];
+        PetriChannel channel[4];
+    } native;
+    uint8_t brr[TQ_BRR_BYTES];
+} petri_work;
+__asm__(".global petri_osc\n.set petri_osc,petri_work\n"
+        ".global petri_mix_volume\n.set petri_mix_volume,petri_work+56\n");
+#define petri_osc petri_work.native.osc
+#define petri_mix_volume petri_work.native.volume
+#define petri_channel petri_work.native.channel
+#else
 volatile PetriOscillator petri_osc[PETRI_OSCILLATORS];
-volatile uint16_t petri_noise = 0xACE1;
 volatile uint8_t petri_mix_volume[PETRI_OSCILLATORS];
+static PetriChannel petri_channel[PETRI_CHANNELS];
+#endif
+volatile uint16_t petri_noise = 0xACE1;
 volatile uint8_t sound_enabled = 1;
 
-static PetriChannel petri_channel[PETRI_CHANNELS];
 #if PETRI_TRACKER_SUPPORT
 static uint8_t petri_song_pos;
 static uint8_t petri_track_pos;
@@ -789,6 +807,15 @@ void StartSong(const char *song)
      * stream-only build this points directly at raw mconvert bytes; no PetriSong
      * wrapper is required. */
     petri_current_song = (const PetriSong *)song;
+#if PETRI_COPROC
+    if (tq_mix_mode) {
+        petri_play_song = song != NULL;
+        petri_song_speed = 0;
+        tq_mailbox[7] = 0;
+        PetriCoprocSong(song ? 1 : 0);
+        return;
+    }
+#endif
     petri_reset_player();
     if (song == NULL) {
         petri_play_song = false;
@@ -840,6 +867,9 @@ void StopSong(void)
 {
     uint8_t i;
     petri_play_song = false;
+#if PETRI_COPROC
+    if (tq_mix_mode) { PetriCoprocSong(0); return; }
+#endif
     for (i = 0; i < PETRI_CHANNELS; ++i) {
         if ((petri_capture_channels & (1u << i)) == 0)
             petri_note_off(i);
@@ -850,11 +880,17 @@ void ResumeSong(void)
 {
     if (petri_current_song != NULL)
         petri_play_song = true;
+#if PETRI_COPROC
+    if (tq_mix_mode && petri_current_song) PetriCoprocSong(2);
+#endif
 }
 
 void SetMasterVolume(unsigned char vol)
 {
     petri_master_volume = vol;
+#if PETRI_COPROC
+    if (tq_mix_mode) { tq_mailbox[6] = vol; tq_mailbox_dirty = 1; return; }
+#endif
     petri_refresh_mix_volumes();
 }
 
@@ -865,11 +901,17 @@ uint8_t GetMasterVolume(void)
 
 void TriggerFx(unsigned char patch, unsigned char volume, bool retrig)
 {
+#if PETRI_COPROC
+    if (tq_mix_mode) { PetriCoprocFx(patch, volume, retrig); return; }
+#endif
     petri_play_sound(patch, volume, retrig);
 }
 
 void TriggerNote(unsigned char voice, unsigned char patch, unsigned char note, unsigned char volume)
 {
+#if PETRI_COPROC
+    if (tq_mix_mode) { PetriCoprocNote(voice, patch, note, volume); return; }
+#endif
     if (voice >= PETRI_CHANNELS)
         return;
     if (volume == 0) {
@@ -885,11 +927,18 @@ void TriggerNote(unsigned char voice, unsigned char patch, unsigned char note, u
 void EnableSoundEngine(void)
 {
     sound_enabled = 1;
+#if PETRI_COPROC
+    if (tq_mix_mode) { tq_mailbox[8] = 1; tq_mailbox_dirty = 1; return; }
+#endif
     petri_refresh_mix_volumes();
 }
 
 void DisableSoundEngine(void)
 {
+#if PETRI_COPROC
+    /* Keep servicing the link while muted, including the next enable command. */
+    if (tq_mix_mode) { tq_mailbox[8] = 0; tq_mailbox_dirty = 1; return; }
+#endif
     sound_enabled = 0;
     petri_refresh_mix_volumes();
 }
@@ -897,6 +946,9 @@ void DisableSoundEngine(void)
 void SetSongSpeed(s8 speed)
 {
     petri_song_speed = speed;
+#if PETRI_COPROC
+    if (tq_mix_mode) { tq_mailbox[7] = (uint8_t)speed; tq_mailbox_dirty = 1; }
+#endif
 }
 
 s8 GetSongSpeed(void)
@@ -909,7 +961,27 @@ bool IsSongPlaying(void)
     return petri_play_song;
 }
 
-/* Called once per VSync by petriSoundEngineCore.s. */
+#if PETRI_COPROC
+void PetriCoprocFallback(void)
+{
+    /* A lost link restarts the current tune on AVR. The game continues. */
+    const char *song = (const char *)petri_current_song;
+    bool playing = petri_play_song;
+    uint8_t volume = petri_master_volume;
+    int8_t speed = petri_song_speed;
+    uint8_t enabled = tq_mailbox[8];
+    petri_reset_player();
+    if (song) StartSong(song);
+    if (!playing) StopSong();
+    SetMasterVolume(volume);
+    SetSongSpeed(speed);
+    if (!enabled) DisableSoundEngine();
+    else ProcessMusic();
+}
+#endif
+
+/* Called once per VSync in native mode; enhanced mode bypasses this frame's
+ * player stack entirely so editor SD operations keep adequate stack room. */
 void ProcessMusic(void)
 {
     petri_update_sounds();

@@ -30,3 +30,9 @@ default/_HISCORE.DAT
 
 # Fresh binaries are published by GitHub Actions, not committed.
 /dist/
+
+# Rebuilt from the bundled VM compiler and existing game audio sources.
+audio-coproc/player.code.bin
+audio-coproc/player.data.bin
+audio-coproc/player.h
+audio-coproc/player.map

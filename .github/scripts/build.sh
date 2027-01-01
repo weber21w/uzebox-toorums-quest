@@ -16,5 +16,5 @@ make -C "$project_root/default" "${build_options[@]}" clean
 make -C "$project_root/default" --jobs=2 "${build_options[@]}" all
 make -C "$project_root/default" "${build_options[@]}" verify dist
 
-# packrom's dependency= payload includes all assets, quests and score sectors.
+# packrom's dependency= payload includes assets, quests, scores and the audio VM.
 sha256sum "$project_root/dist/TOORUMQU.UZE"

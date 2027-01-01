@@ -23,6 +23,9 @@
 
 
 #define MAX_ENEMIES	4
+#if MAX_SPRITES < (4 + 4 * MAX_ENEMIES)
+#error "Toorum needs four player sprites and four sprites per enemy"
+#endif
 
 #define ENEMY_WYVERN	0
 #define ENEMY_GHOST		1

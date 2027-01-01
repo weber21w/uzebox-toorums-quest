@@ -15,7 +15,7 @@
 #define VRAM_TILES_H 30
 #define SCREEN_TILES_H 30
 #define SCREEN_TILES_V 26
-#define MAX_SPRITES 32
+#define MAX_SPRITES 20
 #define MAX_ENEMIES 4
 #define BTN_LEFT 1
 #define BTN_RIGHT 2

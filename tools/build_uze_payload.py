@@ -4,6 +4,7 @@
 Layout of TOORUMPK.DAT:
   0x00000..0x2CFFF  180 KiB logical game/editor data (8 episode slots)
   0x2D000..0x2D3FF  two writable 512-byte high-score sectors
+  0x2D400..         coprocessor VM code/data, padded to a sector boundary
 
 The high-score sectors already exist when packrom creates the UZE, so Petit
 FatFs only overwrites allocated sectors and never has to extend the file.
@@ -58,10 +59,14 @@ def main() -> int:
     if len(raw) != GAME_DATA_SIZE:
         raise SystemExit(f"ERROR: {src} must be exactly {GAME_DATA_SIZE} bytes; got {len(raw)}")
     scores = make_score_storage()
-    payload = raw + scores
-    if len(payload) != PAYLOAD_SIZE:
+    coproc = Path(__file__).resolve().parents[1] / 'audio-coproc'
+    vm = (coproc/'player.code.bin').read_bytes() + (coproc/'player.data.bin').read_bytes()
+    vm += bytes(-len(vm) % SECTOR_SIZE)
+    payload = raw + scores + vm
+    if len(payload) != PAYLOAD_SIZE + len(vm):
         raise SystemExit("ERROR: internal payload size mismatch")
     dst.write_bytes(payload)
+    print(f"  embedded coprocessor player: {len(vm)} bytes after the score sectors")
     print(f"Built {dst}: {len(raw)} game-data bytes + {len(scores)} preallocated high-score bytes = {len(payload)}")
     print(f"  high-score logical offset: {HIGH_SCORE_OFFSET} (0x{HIGH_SCORE_OFFSET:X})")
     print(f"  score layout: {EPISODES} episode tables, 128-byte slots, 4 per sector")

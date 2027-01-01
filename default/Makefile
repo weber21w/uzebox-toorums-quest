@@ -31,6 +31,16 @@ PETRI_CHANNEL5 ?= 0
 PETRI_CHANNEL5_NOISE ?= 0
 PETRI_TRACKER ?= 1
 PETRI_STREAM ?= 0
+COPROC ?= 1
+ifeq ($(COPROC),1)
+  ifneq ($(PETRI_CHANNEL5)$(PETRI_TRACKER)$(PETRI_STREAM),010)
+    $(error COPROC=1 requires the four-channel Toorum tracker; use COPROC=0 for other profiles)
+  endif
+  PETRI_AUDIO_CYCLES = 224
+  VIDEO_CORE = ../audio-coproc/uzeboxVideoEngineCore.s
+  COPROC_OBJECTS = toorumCoproc.o
+else
+  VIDEO_CORE = $(KERNEL_DIR)/uzeboxVideoEngineCore.s
 ifeq ($(PETRI_CHANNEL5),1)
   ifeq ($(PETRI_CHANNEL5_NOISE),1)
     PETRI_AUDIO_CYCLES = 236
@@ -39,6 +49,7 @@ ifeq ($(PETRI_CHANNEL5),1)
   endif
 else
   PETRI_AUDIO_CYCLES = 189
+endif
 endif
 # Petit FatFs compatibility:
 # - older Uzebox/Petit FatFs uses _FS_USE_WRITE/_FS_USE_LSEEK
@@ -54,8 +65,12 @@ PFF_OPTIONS += -DPF_USE_WRITE=1 -DPF_USE_LSEEK=1
 KERNEL_OPTIONS  = -DVIDEO_MODE=3 -DSOUND_MIXER=MIXER_TYPE_CUSTOM -DNO_CHANNELS=1 -DINCLUDE_DEFAULT_WAVES=0 -DTRUE_RANDOM_GEN=0 -DINTRO_LOGO=0 -DRAM_TILES_COUNT=36 $(PFF_OPTIONS) -DMUSIC_ENGINE=STREAM
 KERNEL_OPTIONS += -DPETRI_CHANNEL5_ENABLE=$(PETRI_CHANNEL5) -DPETRI_CHANNEL5_NOISE=$(PETRI_CHANNEL5_NOISE)
 KERNEL_OPTIONS += -DPETRI_TRACKER_SUPPORT=$(PETRI_TRACKER) -DPETRI_STREAM_SUPPORT=$(PETRI_STREAM)
+KERNEL_OPTIONS += -DPETRI_COPROC=$(COPROC)
 KERNEL_OPTIONS += -DAUDIO_OUT_HSYNC_CYCLES=$(PETRI_AUDIO_CYCLES) -DAUDIO_OUT_VSYNC_CYCLES=$(PETRI_AUDIO_CYCLES) -DUART=0
 KERNEL_OPTIONS += -DSCREEN_TILES_V=26 -DVRAM_TILES_V=26 -DFIRST_RENDER_LINE=29
+# Four player sprites plus four four-sprite enemies. The editor uses sprite 0.
+# The former 32-sprite allocation left twelve entries permanently unused.
+KERNEL_OPTIONS += -DMAX_SPRITES=20
 # Poll pads/mice ourselves using the hardware-verified UzeVBP timing.
 MOUSE_DEADZONE ?= 2
 KERNEL_OPTIONS += -DCONTROLLERS_VSYNC_READ=0 -DTOORUM_MOUSE_DEADZONE=$(MOUSE_DEADZONE)
@@ -119,13 +134,14 @@ else
 $(error Neither $(KERNEL_DIR)/petitfatfs/diskio.c nor mmc.c exists)
 endif
 
-OBJECTS = uzeboxVideoEngineCore.o uzeboxCore.o petriSoundEngine.o petriSoundEngineCore.o uzeboxVideoEngine.o $(PFF_DISK_OBJECT) pff.o toorumInput.o $(GAME).o
+OBJECTS = uzeboxVideoEngineCore.o uzeboxCore.o petriSoundEngine.o petriSoundEngineCore.o uzeboxVideoEngine.o $(PFF_DISK_OBJECT) pff.o toorumInput.o $(COPROC_OBJECTS) $(GAME).o
 
 ## Objects explicitly added by the user
 LINKONLYOBJECTS =
 
 ## Include Directories
 INCLUDES = -I"$(KERNEL_DIR)" -I"$(PETRI_ENGINE_DIR)"
+INCLUDES += -I../audio-coproc
 
 ## Resources
 PNG_SOURCES = ../data/png/font.png ../data/png/tiles.png ../data/png/border.png \
@@ -178,7 +194,7 @@ $(GRAPHICS_STAMP): $(PNG_SOURCES) $(ASSET_TOOL)
 	$(PYTHON) $(ASSET_TOOL) graphics
 	@touch $@
 
-$(UZE_PAYLOAD): $(GRAPHICS_STAMP) TOORUMSQ.DAT $(QUEST_TOOL) $(QUEST_SOURCE) $(UZE_PAYLOAD_TOOL)
+$(UZE_PAYLOAD): $(GRAPHICS_STAMP) TOORUMSQ.DAT $(QUEST_TOOL) $(QUEST_SOURCE) $(UZE_PAYLOAD_TOOL) ../audio-coproc/player.code.bin ../audio-coproc/player.data.bin
 	$(PYTHON) $(QUEST_TOOL) TOORUMSQ.DAT
 	$(PYTHON) $(UZE_PAYLOAD_TOOL) TOORUMSQ.DAT $@
 
@@ -199,7 +215,7 @@ quests: $(UZE_PAYLOAD)
 
 petri5:
 	$(MAKE) clean
-	$(MAKE) PETRI_CHANNEL5=1 PETRI_CHANNEL5_NOISE=0
+	$(MAKE) COPROC=0 PETRI_CHANNEL5=1 PETRI_CHANNEL5_NOISE=0
 
 # The recovered MIDI pipeline is retained for archival/comparison use only.
 # It is no longer linked into the game.
@@ -213,6 +229,7 @@ verify-audio:
 
 verify-mixer: $(TARGET)
 	$(PYTHON) ../tools/verify_mixer_core.py $(TARGET) --cycles $(PETRI_AUDIO_CYCLES)
+	$(PYTHON) ../tools/verify_coproc_decoder.py $(TARGET)
 
 verify-mouse:
 	$(PYTHON) ../tools/verify_mouse_input.py
@@ -248,7 +265,7 @@ $(PFF_DISK_OBJECT): $(PFF_DISK_SOURCE)
 pff.o: $(KERNEL_DIR)/petitfatfs/pff.c
 	$(CC) $(INCLUDES) $(CFLAGS) $(KERNEL_RELAX_GUARD) -c  $<
 
-uzeboxVideoEngineCore.o: $(KERNEL_DIR)/uzeboxVideoEngineCore.s
+uzeboxVideoEngineCore.o: $(VIDEO_CORE) ../audio-coproc/videoMode3core.s ../audio-coproc/state.inc
 	$(CC) $(INCLUDES) $(ASMFLAGS) $(KERNEL_RELAX_GUARD) -c  $<
 
 # Use the user's stock kernel core verbatim. MIXER_TYPE_CUSTOM/NO_CHANNELS
@@ -267,13 +284,19 @@ uzeboxVideoEngine.o: $(KERNEL_DIR)/uzeboxVideoEngine.c
 
 
 ## Compile game sources
+toorumCoproc.o: ../audio-coproc/audio.c ../audio-coproc/audio.h ../audio-coproc/player.h ../audio-coproc/protocol.h
+	$(CC) $(INCLUDES) $(CFLAGS) -c $< -o $@
+
+../audio-coproc/player.code.bin ../audio-coproc/player.data.bin ../audio-coproc/player.h &: ../tools/build_coproc.py ../audio-coproc/player.c ../kernel-petri/petriSoundEngine.c ../kernel-petri/petriSoundEngine.h ../data/patches.inc ../data/toorum_song.inc $(wildcard ../tools/vmcc/*.py ../tools/vmcc/*.c ../tools/vmcc/include/*.h)
+	$(PYTHON) ../tools/build_coproc.py
 toorumInput.o: ../input/toorum_input.c ../input/toorum_input.h
 	$(CC) $(INCLUDES) $(CFLAGS) -c $< -o $@
 
 
 
+# Avoid an 87-byte SRAM lookup table for EditorEncodeTile's sparse switch.
 $(GAME).o: ../$(GAME).c ../input/toorum_input.h $(GRAPHICS_STAMP) $(PETRI_ENGINE_DIR)/petriSoundEngine.h ../data/patches.inc ../data/toorum_song.inc
-	$(CC) $(INCLUDES) $(CFLAGS) $(GAME_RELAX_FLAGS) -c  $<
+	$(CC) $(INCLUDES) $(CFLAGS) -fno-tree-switch-conversion $(GAME_RELAX_FLAGS) -c  $<
 
 ##Link
 $(TARGET): $(OBJECTS)
@@ -305,6 +328,7 @@ size: ${TARGET}
 .PHONY: clean
 clean:
 	-rm -rf $(OBJECTS) mmc.o diskio.o $(TARGET) $(GAME).hex $(GAME).eep $(GAME).lss $(GAME).map $(GAME).uze $(UZE_PAYLOAD) dep obj
+	-rm -f ../audio-coproc/player.code.bin ../audio-coproc/player.data.bin ../audio-coproc/player.h ../audio-coproc/player.map
 
 
 ## Dependency directory / generated dependency files

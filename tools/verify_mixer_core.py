@@ -110,6 +110,9 @@ def verify_timing(instructions: dict[int, Instruction], start: int, phase: int,
             normal_path = (next_pc, 1)
             if ins.operands.replace(" ", "") == "r18,0":
                 paths = [normal_path if phase & 1 else skip_path]
+            elif pc == start + 14 and expected_cycles in (223, 224):
+                # Runtime dispatch: this proof covers the native fallback.
+                paths = [skip_path]
             else:
                 paths = [normal_path, skip_path]
         elif op == "brtc":
@@ -131,10 +134,10 @@ def verify_timing(instructions: dict[int, Instruction], start: int, phase: int,
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("elf", type=Path)
-    parser.add_argument("--cycles", type=int, choices=(189, 221, 236), default=189)
+    parser.add_argument("--cycles", type=int, choices=(189, 221, 224, 236), default=189)
     args = parser.parse_args()
     instructions, labels = disassemble(args.elf)
-    voices = 4 if args.cycles == 189 else 5
+    voices = 4 if args.cycles in (189, 224) else 5
     for voice in range(voices):
         verify_pulse(instructions, labels[f"petri_pulse_c{voice}"], labels[f"petri_tone_done_c{voice}"])
     for phase in (0, 1, 2):

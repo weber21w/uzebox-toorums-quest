@@ -17,6 +17,13 @@
 #include <stdbool.h>
 #include <uzebox.h>
 
+#ifndef PETRI_COPROC
+#define PETRI_COPROC 0
+#endif
+#if PETRI_COPROC
+#include "../audio-coproc/audio.h"
+#endif
+
 #if NO_CHANNELS
 void InitMusicPlayer(const struct PatchStruct *patches);
 void StartSong(const char *song);
@@ -58,7 +65,9 @@ bool IsSongPlaying(void);
 #define PETRI_OSCILLATORS PETRI_CHANNELS
 #define PETRI_MUSIC_CHANNELS PETRI_CHANNELS
 
-#if PETRI_CHANNEL5_ENABLE
+#if PETRI_COPROC
+  #define PETRI_AUDIO_CYCLES 224
+#elif PETRI_CHANNEL5_ENABLE
   #if PETRI_CHANNEL5_NOISE
     #define PETRI_AUDIO_CYCLES 236
   #else

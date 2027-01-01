@@ -25,7 +25,7 @@ need('for(int8_t i=(int8_t)SD_MAX_HIGH_SCORE_ENTRIES-1; i>(int8_t)place; i--)' i
 need('default_high_score_data' not in c+defines+sd,'default score table still consumes flash')
 
 GAME=184320; SECTOR=512; SCORE_STORAGE=1024; ENTRIES=7; ES=10; EPS=8; STRIDE=128
-need(len(payload)==GAME+SCORE_STORAGE,f'combined payload size is {len(payload)}')
+need(len(payload)>=GAME+SCORE_STORAGE,f'combined payload size is {len(payload)}')
 scores=payload[GAME:]
 expected=[2800,2700,2600,2500,2400,2300,2200]
 for sec in range(2): need(scores[sec*SECTOR+510:sec*SECTOR+512]==b'TQ',f'score sector {sec} signature missing')

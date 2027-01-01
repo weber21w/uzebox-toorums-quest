@@ -22,6 +22,9 @@ commit `0d8af44811514105144bc61417394fdc4d13cdef`. The same build can be run loc
 bash .github/scripts/build.sh /path/to/uzebox
 ```
 
+The coprocessor build uses the project's bundled Mode 3 audio/video assembly;
+the upstream kernel checkout is left unchanged.
+
 Generated `dist/` binaries are excluded from Git; the release link is the
 automatically refreshed download. CI also runs on pull requests and can be
 started manually from the repository's Actions tab.
@@ -78,7 +81,12 @@ before changing a channel profile or engine path.
 ## Original sound mixer
 
 The default build uses Petri's original four-channel tracker, instruments and
-data-driven SFX, adapted to a fixed-cycle Uzebox scanline mixer (189 cycles).
+data-driven SFX, adapted to a fixed-cycle Uzebox scanline mixer. The normal
+package optionally uses a UzeNet coprocessor for 31.468 kHz enhanced audio,
+and falls back to this original AVR synthesizer without compatible hardware.
+Hold SELECT while booting to force original audio. See
+[enhanced audio](audio-coproc/README.md) for firmware, emulator and build details.
+The dual-mode mixer takes 224 cycles; `COPROC=0` retains the 189-cycle path.
 It preserves the original AVR pulse comparison and shared-noise behavior.
 This is an adaptation of the original synthesizer rather than a stock Uzebox
 wave-table approximation. The frame-buffered Arduino output has been replaced,

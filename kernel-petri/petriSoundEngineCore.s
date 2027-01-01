@@ -24,7 +24,9 @@
 #define PETRI_CHANNEL5_NOISE 0
 #endif
 
-#if PETRI_CHANNEL5_ENABLE
+#if PETRI_COPROC
+  #define PETRI_EXPECTED_CYCLES 224
+#elif PETRI_CHANNEL5_ENABLE
   #if PETRI_CHANNEL5_NOISE
     #define PETRI_EXPECTED_CYCLES 236
   #else
@@ -194,8 +196,17 @@ petri_wave_done_\tag:
 /* Called once per VSync by the stock video core. */
 process_music:
     lds   ZL,sound_enabled
+#if PETRI_COPROC
+    sbrs  ZL,0
+    ret
+    lds   ZL,tq_mix_mode
+    sbrc  ZL,0
+    jmp   PetriCoprocFrame
+    call  ProcessMusic
+#else
     sbrc  ZL,0
     call  ProcessMusic
+#endif
     ret
 
 /* ------------------------------------------------------------------------- */
@@ -207,13 +218,20 @@ update_sound:
     push  r17
     push  r16
     mov   r18,ZL
+#if PETRI_COPROC
+    lds   r16,tq_mix_mode
+    sbrc  r16,0
+    rjmp  .Lbrr4_entry
+#endif
 
     /* Channel 0: triangle / pulse / noise. The complete first product stays
      * in r1:r0 until the first sync checkpoint. */
     PETRI_PHASE_ADD 0
     PETRI_WAVE_ALL c0,0
     PETRI_PHASE_STORE 0
+#if !PETRI_COPROC
     PETRI_MIX_FIRST 0
+#endif
 
     /* Channel 1. BST both preserves HSync phase bit 1 in T and places the
      * pre/post-eq sync checkpoint at cycle 59 exactly. */
@@ -224,6 +242,9 @@ update_sound:
     sbrc  r18,0
     sbi   _SFR_IO_ADDR(SYNC_PORT),SYNC_PIN
     /* ---------------------------------------------------------------- */
+#if PETRI_COPROC
+    PETRI_MIX_FIRST 0
+#endif
     movw  r18,r0
     lds   r16,petri_osc + (1 * PETRI_OSC_SIZE) + PETRI_FREQ_LO
     add   ZL,r16
@@ -241,13 +262,19 @@ update_sound:
 
     /* Channel 3. T still contains the original video-phase bit 1, and this
      * checkpoint lands at cycle 127 exactly. BRTC/SBI is a fixed 3 cycles. */
+#if !PETRI_COPROC
     lds   ZL,petri_osc + (3 * PETRI_OSC_SIZE) + PETRI_PHASE_LO
     lds   ZH,petri_osc + (3 * PETRI_OSC_SIZE) + PETRI_PHASE_HI
+#endif
     /* --- Video sync update: 136-cycle HSync low pulse --- */
     brtc  petri_hsync_no_sbi
     sbi   _SFR_IO_ADDR(SYNC_PORT),SYNC_PIN
 petri_hsync_no_sbi:
     /* ---------------------------------------------------- */
+#if PETRI_COPROC
+    lds   ZL,petri_osc + (3 * PETRI_OSC_SIZE) + PETRI_PHASE_LO
+    lds   ZH,petri_osc + (3 * PETRI_OSC_SIZE) + PETRI_PHASE_HI
+#endif
     lds   r16,petri_osc + (3 * PETRI_OSC_SIZE) + PETRI_FREQ_LO
     add   ZL,r16
     lds   r16,petri_osc + (3 * PETRI_OSC_SIZE) + PETRI_FREQ_HI
@@ -273,6 +300,12 @@ petri_hsync_no_sbi:
     subi  r19,0x80
     sts   _SFR_MEM_ADDR(OCR2A),r19
 
+#if PETRI_COPROC
+    /* Dispatch costs four cycles; pad the unchanged synthesis to 224. */
+    .rept 31
+    nop
+    .endr
+#endif
     pop   r16
     pop   r17
     pop   r18
@@ -284,3 +317,7 @@ petri_hsync_no_sbi:
     nop
     nop
     ret
+
+#if PETRI_COPROC
+#include "../audio-coproc/decoder.inc"
+#endif

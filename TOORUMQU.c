@@ -1185,6 +1185,10 @@ void setup(){
 	font_tile_offset = 0;
 	ClearVram();
 	SD_Startup();//open and if needed, initialize high score file, then load game data file
+#if PETRI_COPROC
+	if (!(controllerState & BTN_SELECT)) PetriCoprocInit();
+	if (!tq_mix_mode) InitMusicPlayer(patches);
+#endif
 	UzeboxIntro();//do SD animation stuff and display credits
 }
 
