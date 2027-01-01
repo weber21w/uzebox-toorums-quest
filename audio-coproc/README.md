@@ -15,6 +15,14 @@ connection or multiplayer is involved, and it does not flash the module.
 
 Without compatible hardware, the same UZE uses the original AVR Petri
 synthesizer at 15,734 Hz. Hold **SELECT while booting** to force that mode.
+In the pause menu, select **AUDIO** and use **LEFT** for **ORIGINAL** or
+**RIGHT** for **ENHANCED**, then press **START** to resume. Switching backends
+restarts the tune; the separate **MUSIC** on/off setting is preserved. The
+menu shows **ORIGINAL ONLY** when enhanced audio is unavailable.
+The boot probe still runs with SELECT held so enhanced audio can be enabled
+later from the menu. Switching reuses the loaded coprocessor program and keeps
+the pause screen's saved graphics and SD file position intact. The selection
+lasts until changed or the game is reset.
 A stalled link or repeated underruns releases the UART and restarts the
 current tune on AVR; gameplay continues. This is a restart, not a seamless
 musical handoff. An unsupported or busy module falls back at startup.

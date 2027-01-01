@@ -30,7 +30,9 @@ def main():
     # emulator route; disconnected and SELECT-bypass cases remain native.
     for name, route, model, bypass in [('native',0,1,False), ('esp8266',1,1,False),
                                        ('esp32',1,2,False), ('select',1,1,True),
-                                       ('editor_native',0,1,False), ('editor_esp',1,1,False)]:
+                                       ('editor_native',0,1,False), ('editor_esp',1,1,False),
+                                       ('pause_esp',1,1,False), ('pause_native',0,1,False),
+                                       ('pause_select',1,1,True)]:
         if a.cases and name not in a.cases: continue
         with tempfile.TemporaryDirectory(prefix='tq-emu-') as temp:
             folder = Path(temp)
@@ -88,6 +90,56 @@ def main():
                         if mem('petri_play_song')[0]: break
                         press(8); run(30)  # finish/advance both story pages
                     assert mem('petri_play_song')[0], (name, 'game did not start')
+                    if name.startswith('pause_'):
+                        press(8)  # pause
+                        assert mem('petri_play_song') == [0]
+                        backup = mem('ram_tiles', 209)
+                        player = mem('p', 25)
+                        disk = mem('fs', 42)
+                        press(32); press(32)  # AUDIO
+                        def label(word):
+                            tiles = cmd(f'READ_MEM SRAM {symbols["vram"] + 14*30 + 15} 8')['values']
+                            assert tiles == [36 + ord(c) - 64 for c in word], (name, word, tiles)
+                        for _ in range(3):
+                            press(64)  # Original
+                            assert mem('tq_mix_mode') == [0]
+                            label('ORIGINAL')
+                            press(128)  # Enhanced, if available
+                            assert mem('tq_mix_mode') == [int(bool(route))]
+                            label('ENHANCED' if route else 'ORIGINAL')
+                            assert mem('ram_tiles', 209) == backup, 'pause background was overwritten'
+                            assert mem('p', 25) == player and mem('fs', 42) == disk
+                        capture = cmd('SCREENSHOT_CAPTURE')
+                        picture = bytearray()
+                        while len(picture) < capture['size']:
+                            picture.extend(cmd(f'SCREENSHOT_READ {len(picture)} 4096')['values'])
+                        (a.output/(name+'.png')).write_bytes(picture)
+                        cmd('SCREENSHOT_CLEAR')
+                        press(16); press(64)  # MUSIC off
+                        assert mem('trackNo') == [0]
+                        press(32); press(64); press(128)  # switch while off
+                        assert mem('trackNo') == [0] and mem('petri_play_song') == [0]
+                        press(8); run(90)  # resume with music off
+                        assert mem('petri_play_song') == [0]
+                        press(8); press(32); press(128)  # pause and MUSIC on
+                        press(32); press(64)  # AUDIO Original
+                        cmd('AUDIO_SCOPE ENABLE'); cmd('AUDIO_SCOPE CLEAR')
+                        paused_time = int.from_bytes(bytes(mem('p', 25)[11:15]), 'little')
+                        press(128 | 8); run(120)  # enable Enhanced and resume together
+                        enhanced = bool(route)
+                        assert mem('tq_mix_mode') == [int(enhanced)]
+                        assert mem('trackNo') == [1] and mem('petri_play_song') == [1]
+                        assert int.from_bytes(bytes(mem('p', 25)[11:15]), 'little') < paused_time, 'START did not resume gameplay'
+                        run(30)
+                        audio = cmd('AUDIO_SCOPE SOURCE 4096')
+                        assert audio['rate'] == (31468 if enhanced else 15734)
+                        output = cmd('AUDIO_SCOPE STATUS')
+                        assert output['peak_left'] > 500, (audio, output, mem('tq_mailbox', 14))
+                        press(8); press(16); press(8)  # UP wraps to QUIT
+                        assert mem('p', 25)[24] == 1, 'QUIT selected the wrong row'
+                        results.append(dict(case=name, rate=audio['rate'], stack=cmd('STACK_PROBE STATUS')))
+                        print('PASS', name, 'repeated switches, music off/on, resume and quit', flush=True)
+                        continue
                     cmd('AUDIO_SCOPE ENABLE'); cmd('AUDIO_SCOPE CLEAR')
                     remaining = a.frames if name == 'esp8266' else 120
                     while remaining:

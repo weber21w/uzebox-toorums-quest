@@ -84,7 +84,8 @@ The default build uses Petri's original four-channel tracker, instruments and
 data-driven SFX, adapted to a fixed-cycle Uzebox scanline mixer. The normal
 package optionally uses a UzeNet coprocessor for 31.468 kHz enhanced audio,
 and falls back to this original AVR synthesizer without compatible hardware.
-Hold SELECT while booting to force original audio. See
+Hold SELECT while booting to force original audio, or use LEFT/RIGHT on the
+pause menu's AUDIO row to switch during play. See
 [enhanced audio](audio-coproc/README.md) for firmware, emulator and build details.
 The dual-mode mixer takes 224 cycles; `COPROC=0` retains the 189-cycle path.
 It preserves the original AVR pulse comparison and shared-noise behavior.

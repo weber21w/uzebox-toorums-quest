@@ -629,24 +629,40 @@ uint8_t pauseMenu(){
 	if(!demo_playing) TriggerFx(SOUND_GOLD,255,true);//TriggerFx(SOUND_GOLD,255,1);
 	hideSprites(0,MAX_SPRITES);
 	WaitVsync(1);
-	uint8_t x = WINDOW_X_OFF+7;
-	uint8_t y = WINDOW_Y_OFF+6;
-	uint8_t w = 11;
-	uint8_t h = 8;
+	uint8_t x = WINDOW_X_OFF+4;
+	uint8_t y = WINDOW_Y_OFF+5;
+	uint8_t w = 18;
+	uint8_t h = 10;
 	pushWindow(x,y,w,h);
 	ClearWindow(x,y,w,h);
 	DrawWindowFrame(x,y,w,h);
 	drawText(x+3,y+2,PSTR("RESUME"));
 	drawText(x+3,y+4,PSTR("MUSIC"));
-	drawText(x+3,y+6,PSTR("QUIT"));
+	drawText(x+3,y+6,PSTR("AUDIO"));
+	drawText(x+3,y+8,PSTR("QUIT"));
 
 	uint8_t cursorpos = 0;
 	while(1){
+		/* Activation waits for two frames; retain this frame's confirm edge. */
+		bool confirm = (controllerState & BTN_START) && !(prevControllerState & BTN_START);
 		for(uint8_t i=y+1;i<y+h-1;i++)
 			SetMapTileDirect(x+1,i,FIRST_MAP_TILE);
 
 		SetMapTileDirect(x+1,y+1+(cursorpos*2), TILE_KEY);
 		SetTile(x+9,y+4,trackNo+33);
+#if PETRI_COPROC
+		drawText(x+9,y+6,tq_mix_mode ? PSTR("ENHANCED") : PSTR("ORIGINAL"));
+		drawText(x+3,y+9,tq_coproc_ready ? PSTR("LEFT OR RIGHT") : PSTR("ORIGINAL ONLY"));
+		if(cursorpos == 2){
+			if((controllerState & BTN_LEFT) && !(prevControllerState & BTN_LEFT))
+				PetriSetEnhanced(0);
+			else if((controllerState & BTN_RIGHT) && !(prevControllerState & BTN_RIGHT))
+				PetriSetEnhanced(1);
+		}
+#else
+		drawText(x+9,y+6,PSTR("ORIGINAL"));
+		drawText(x+3,y+9,PSTR("ORIGINAL ONLY"));
+#endif
 
 		if(cursorpos == 1){
 
@@ -676,11 +692,11 @@ uint8_t pauseMenu(){
 			if(cursorpos)
 				cursorpos--;
 			else
-				cursorpos = 2;
+				cursorpos = 3;
 		}
 
 		if((controllerState & pauseNext) && !(prevControllerState & pauseNext)){
-			if(cursorpos < 2)
+			if(cursorpos < 3)
 				cursorpos++;
 			else
 				cursorpos = 0;
@@ -688,8 +704,8 @@ uint8_t pauseMenu(){
 
 
 
-		if(controllerState & BTN_START && !(prevControllerState & BTN_START)){
-			if(cursorpos < 2){//resume game
+		if(confirm){
+			if(cursorpos < 3){//resume game
 				if(trackNo == 1)
 					ResumeSong();
 				popWindow(x,y,w,h);

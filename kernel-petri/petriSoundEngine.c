@@ -881,7 +881,8 @@ void ResumeSong(void)
     if (petri_current_song != NULL)
         petri_play_song = true;
 #if PETRI_COPROC
-    if (tq_mix_mode && petri_current_song) PetriCoprocSong(2);
+    if (tq_mix_mode && petri_current_song)
+        PetriCoprocSong((tq_mailbox[1] & 1) ? 1 : 2);
 #endif
 }
 
@@ -962,6 +963,21 @@ bool IsSongPlaying(void)
 }
 
 #if PETRI_COPROC
+uint8_t PetriSetEnhanced(uint8_t enhanced)
+{
+    if (!!enhanced == !!tq_mix_mode) return 1;
+    if (!enhanced) {
+        PetriCoprocDeactivate();
+        return 1;
+    }
+    if (!tq_coproc_ready) return 0;
+    tq_mailbox[6] = petri_master_volume;
+    tq_mailbox[7] = (uint8_t)petri_song_speed;
+    tq_mailbox[8] = sound_enabled;
+    PetriCoprocSong(petri_current_song ? (petri_play_song ? 1 : 3) : 0);
+    return PetriCoprocActivate();
+}
+
 void PetriCoprocFallback(void)
 {
     /* A lost link restarts the current tune on AVR. The game continues. */

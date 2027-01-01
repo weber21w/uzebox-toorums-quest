@@ -21,6 +21,12 @@ void vm_apu_tick(void)
         last_song = tq_mailbox[0];
         if (tq_mailbox[1] == 1) StartSong(song1);
         else if (tq_mailbox[1] == 2) ResumeSong();
+        else if (tq_mailbox[1] == 3) {
+            StartSong(song1);
+            StopSong();
+            last_fx = tq_mailbox[2];
+            last_note = tq_mailbox[9];
+        }
         else StopSong();
     }
     if (tq_mailbox[2] != last_fx) {

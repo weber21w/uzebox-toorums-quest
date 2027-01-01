@@ -62,6 +62,12 @@ int main(int argc, char **argv) {
     mb[0] = mb[1] = 1; mb[6] = 255; mb[8] = 1;
     unsigned maximum = 0, audible = 0, renders = 0;
     for (unsigned frame = 0; frame < 15000; frame++) {
+        if (frame == 1450) {
+            /* Re-enter enhanced audio while paused, ignoring stale SFX. */
+            mb[0]++; mb[1] = 3; mb[2]++;
+            command(&ctx, COPROC_CMD_APU_CONFIG, &apu, sizeof(apu));
+        }
+        if (frame == 1470) { mb[0]++; mb[1] = 1; }
         if (frame == 1500 || frame == 1530) { mb[0]++; mb[1] = frame == 1500 ? 0 : 2; }
         if (frame == 2500 || frame == 2600) mb[7] = frame == 2500 ? 8 : 0;
         if (frame == 3000 || frame == 3010) mb[6] = frame == 3000 ? 0 : 255;
@@ -77,6 +83,8 @@ int main(int argc, char **argv) {
         assert(reply_op == COPROC_RSP_VM_RESULT);
         coproc_rsp_vm_result_t result; memcpy(&result, reply, sizeof(result));
         assert(result.status == COPROC_VM_STATUS_HALTED && !result.fault_code);
+        if (frame == 1450)
+            for (unsigned i = 0; i < 4; i++) assert(!data[PLAYER_petri_mix_volume + i]);
         if (result.steps_run > maximum) maximum = result.steps_run;
         for (unsigned i = 0; i < 4; i++) audible += data[PLAYER_petri_mix_volume + i] != 0;
         if (frame % 31 == 0) {

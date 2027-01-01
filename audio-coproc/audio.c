@@ -14,11 +14,13 @@
 extern uint8_t petri_work[TQ_BRR_BYTES];
 extern uint8_t ram_tiles[];
 extern void InitCustomMixer(void);
+extern volatile uint8_t sound_enabled;
 extern volatile uint8_t tq_brr_head, tq_brr_tail, tq_brr_rem, tq_brr_s1;
 extern volatile uint8_t tq_brr_ptr_lo, tq_brr_ptr_hi, tq_brr_active;
 extern volatile uint8_t tq_rx_skip, tq_rx_blks, tq_rx_k, tq_rx_wlo, tq_rx_whi;
 volatile uint8_t tq_mailbox[14];
 volatile uint8_t tq_mailbox_dirty;
+volatile uint8_t tq_coproc_ready;
 static uint8_t rx_wait;
 static uint8_t missed_audio;
 #define TQ_VM_FILE_OFFSET (61952UL + 185344UL)
@@ -180,6 +182,32 @@ static const coproc_cmd_apu_config_t apu_config PROGMEM = {
     31468UL, 0, 0, 128, 0, COPROC_APU_FILT_LP1, 220, 0, 0, 0, 0, 0
 };
 
+static uint8_t configure_apu(void)
+{
+    /* The native player is inactive while configuring the shared workspace. */
+    memcpy_P(petri_work, &apu_config, sizeof(apu_config));
+    return cp_cmd_short_ack(COPROC_CMD_APU_CONFIG, petri_work, sizeof(apu_config));
+}
+
+static void prime_ring(void)
+{
+    tq_brr_tail = tq_brr_rem = tq_brr_s1 = 0;
+    tq_brr_head = 12;
+    tq_brr_ptr_lo = (uint16_t)petri_work;
+    tq_brr_ptr_hi = (uint16_t)petri_work >> 8;
+    memset(petri_work, 0, TQ_BRR_BYTES);
+    for (uint8_t i = 0; i < 12; ++i) petri_work[i * 9] = 8;
+    set_rx_ptr(tq_brr_head);
+    tq_rx_blks = rx_wait = missed_audio = 0;
+    tq_rx_k = 9;
+    tq_rx_skip = 0x80;
+    tq_mid_sample = 128;
+    tq_mailbox_dirty = 1;
+    sound_enabled = 1;
+    tq_brr_active = tq_mix_mode = tq_rate_2x = 1;
+    RATE_HINT(2);
+}
+
 static uint8_t boot(void)
 {
     union BootScratch {
@@ -217,8 +245,7 @@ static uint8_t boot(void)
     u.vm.tick_pc = PLAYER_ENTRY_vm_apu_tick;
     u.vm.stack_top = PLAYER_STACK_TOP;
     if (!cp_cmd_short_ack(COPROC_CMD_VM_CONFIG, &u.vm, sizeof(u.vm))) return 0;
-    memcpy_P(&u.apu, &apu_config, sizeof(u.apu));
-    if (!cp_cmd_short_ack(COPROC_CMD_APU_CONFIG, &u.apu, sizeof(u.apu))) return 0;
+    if (!configure_apu()) return 0;
     memset(&u.sample, 0, sizeof(u.sample));
     u.sample.count = 1;
     u.sample.codec = 4; /* WAVE */
@@ -233,13 +260,6 @@ static uint8_t boot(void)
     if (!cp_verify_pong(NULL)) return 0;
     tq_mailbox[6] = 255;
     tq_mailbox[8] = 1;
-    tq_mailbox_dirty = 1;
-    tq_brr_tail = tq_brr_rem = tq_brr_s1 = 0;
-    tq_brr_head = 12;
-    tq_brr_ptr_lo = (uint16_t)petri_work;
-    tq_brr_ptr_hi = (uint16_t)petri_work >> 8;
-    memset(petri_work, 0, TQ_BRR_BYTES);
-    for (uint8_t i = 0; i < 12; ++i) petri_work[i * 9] = 8;
     u.baud.baud = 298295UL;
     u.baud.flags = 0;
     memset(u.baud.reserved, 0, sizeof(u.baud.reserved));
@@ -248,13 +268,7 @@ static uint8_t boot(void)
     cp_set_uart(11, 1);
     _delay_ms(1);
     if (!cp_verify_pong(NULL)) return 0;
-    set_rx_ptr(tq_brr_head);
-    tq_rx_blks = 0;
-    tq_rx_k = 9;
-    tq_rx_skip = 0x80;
-    tq_mid_sample = 128;
-    tq_brr_active = tq_mix_mode = tq_rate_2x = 1;
-    RATE_HINT(2);
+    prime_ring();
     return 1;
 #undef u
 }
@@ -263,11 +277,40 @@ void PetriCoprocInit(void)
 {
     uint8_t s = SREG;
     cli();
-    if (!boot()) {
+    tq_coproc_ready = boot();
+    if (!tq_coproc_ready) {
         release_link();
         InitCustomMixer();
     }
     SREG = s;
+}
+
+void PetriCoprocDeactivate(void)
+{
+    uint8_t s = SREG;
+    cli();
+    release_link();
+    PetriCoprocFallback();
+    SREG = s;
+}
+
+uint8_t PetriCoprocActivate(void)
+{
+    /* Let the last stream response drain before a synchronous command. The VM
+     * and sample maps remain loaded; no SD access or RAM-tile scratch is used. */
+    WaitVsync(2);
+    uint8_t s = SREG;
+    cli();
+    cp_set_uart(11, 1);
+    uint8_t ok = cp_verify_pong(NULL) && configure_apu();
+    if (ok) prime_ring();
+    else {
+        tq_coproc_ready = 0;
+        release_link();
+        PetriCoprocFallback();
+    }
+    SREG = s;
+    return ok;
 }
 
 void PetriCoprocSong(uint8_t command)
@@ -343,6 +386,7 @@ fail:;
     /* Stop RX before restoring the union's native player state. */
     uint8_t s = SREG;
     cli();
+    tq_coproc_ready = 0;
     release_link();
     SREG = s;
     return 0;
