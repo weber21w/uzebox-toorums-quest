@@ -32,12 +32,14 @@ def main():
                                        ('esp32',1,2,False), ('select',1,1,True),
                                        ('editor_native',0,1,False), ('editor_esp',1,1,False),
                                        ('pause_esp',1,1,False), ('pause_native',0,1,False),
-                                       ('pause_select',1,1,True)]:
+                                       ('pause_select',1,1,True), ('esp115200',1,1,False),
+                                       ('pause_esp115200',1,1,False)]:
         if a.cases and name not in a.cases: continue
         with tempfile.TemporaryDirectory(prefix='tq-emu-') as temp:
             folder = Path(temp)
             cfg = folder/'config.cfg'
-            cfg.write_text(f'ResidentBootloader=0\nSerialRoute="{route}"\nEspEmulationModel="{model}"\n')
+            baud = 115200 if '115200' in name else 9600
+            cfg.write_text(f'ResidentBootloader=0\nSerialRoute="{route}"\nEspEmulationModel="{model}"\nBaud="{baud}"\n')
             rom = folder/'TOORUMQU.UZE'
             shutil.copy2(ROOT/'default/TOORUMQU.uze', rom)
             with socket.socket() as sock:
@@ -97,6 +99,8 @@ def main():
                         player = mem('p', 25)
                         disk = mem('fs', 42)
                         press(32); press(32)  # AUDIO
+                        footer = cmd(f'READ_MEM SRAM {symbols["vram"] + 17*30 + 9} 13')['values']
+                        assert len(set(footer)) == 1, (name, 'pause footer was not removed', footer)
                         def label(word):
                             tiles = cmd(f'READ_MEM SRAM {symbols["vram"] + 14*30 + 15} 8')['values']
                             assert tiles == [36 + ord(c) - 64 for c in word], (name, word, tiles)

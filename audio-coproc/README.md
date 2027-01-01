@@ -17,8 +17,7 @@ Without compatible hardware, the same UZE uses the original AVR Petri
 synthesizer at 15,734 Hz. Hold **SELECT while booting** to force that mode.
 In the pause menu, select **AUDIO** and use **LEFT** for **ORIGINAL** or
 **RIGHT** for **ENHANCED**, then press **START** to resume. Switching backends
-restarts the tune; the separate **MUSIC** on/off setting is preserved. The
-menu shows **ORIGINAL ONLY** when enhanced audio is unavailable.
+restarts the tune; the separate **MUSIC** on/off setting is preserved.
 The boot probe still runs with SELECT held so enhanced audio can be enabled
 later from the menu. Switching reuses the loaded coprocessor program and keeps
 the pause screen's saved graphics and SD file position intact. The selection
@@ -49,6 +48,10 @@ The game allocates its actual 20 sprites (player plus four enemies), retains
 all 36 RAM tiles, and avoids an 87-byte compiler-generated editor lookup table
 in SRAM. Coprocessor state fills otherwise unused Mode 3 alignment padding.
 Boot-only packet scratch uses RAM tiles before the intro loads them.
+The boot handshake allows 50 ms for firmware BREAK cleanup, probes common UART
+rates, and verifies PONG before switching to 298,295 baud. Both uploads and
+streaming use that rate; every 64-byte upload chunk is paced with a PING reply.
+The VM requests a 9 KiB arena, checked against the compiled player size.
 
 `make verify` executes the linked AVR decoder over its UART, header, wrap,
 underrun, sync and ABI paths, checks its BRR arithmetic, and retains the native

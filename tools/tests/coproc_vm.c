@@ -35,7 +35,7 @@ static void load(coproc_ctx_t *ctx, const char *path, uint8_t slot, uint8_t type
 }
 int main(int argc, char **argv) {
     assert(argc == 3);
-    static uint8_t arena[12288];
+    static uint8_t arena[9216]; /* Match the game's ESP8266 allocation. */
     static coproc_ctx_t ctx;
     coproc_platform_t platform = {0}; platform.cpu_mhz = 160;
     coproc_ctx_init(&ctx, &platform, arena, sizeof(arena));

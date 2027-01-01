@@ -11,6 +11,9 @@
 #include "audio.h"
 #include "protocol.h"
 #include "player.h"
+#if (((PLAYER_CODE_BYTES + 15) & ~15) + ((PLAYER_DATA_BYTES + 15) & ~15)) > 9216
+#error "Coprocessor player exceeds the 9 KiB arena"
+#endif
 extern uint8_t petri_work[TQ_BRR_BYTES];
 extern uint8_t ram_tiles[];
 extern void InitCustomMixer(void);
@@ -26,6 +29,7 @@ static uint8_t missed_audio;
 #define TQ_VM_FILE_OFFSET (61952UL + 185344UL)
 #define RATE_HINT(two) __asm__ __volatile__("rjmp 1f\n.byte 0x55,0x43,0x48,0x48,0x86,%0,0x79,%1\n1:" :: "n"(two), "n"(255-(two)))
 static __attribute__((noinline)) void cp_set_uart(uint8_t ubrr, uint8_t u2x) {
+    PORTD |= _BV(PD1); /* Keep TX idle high when releasing UART ownership. */
     UCSR0B = 0u;
     UCSR0A = u2x ? (uint8_t)_BV(U2X0) : 0u;
     UBRR0H = 0u;
@@ -145,11 +149,14 @@ static uint8_t upload(uint32_t at, uint16_t size, uint8_t slot, uint8_t type)
 {
     if (pf_lseek(at) != FR_OK) return 0;
     cp_send_arena_noack(slot, type, 0, size, NULL, 0);
+    if (!cp_verify_pong(NULL)) return 0;
     for (uint16_t pos = 0; pos < size;) {
         uint8_t n = size - pos > 64 ? 64 : size - pos;
         WORD read;
         if (pf_read(petri_work, n, &read) != FR_OK || read != n) return 0;
         cp_send_arena_noack(slot, type, pos, size, petri_work, n);
+        /* Pace each chunk: the ESP8266 must finish processing before more SD data. */
+        if (!cp_verify_pong(NULL)) return 0;
         pos += n;
     }
     return cp_verify_pong(NULL);
@@ -165,6 +172,7 @@ static void set_rx_ptr(uint8_t block)
 static void release_link(void)
 {
     tq_brr_active = tq_rate_2x = tq_mix_mode = 0;
+    PORTD |= _BV(PD1);
     UCSR0B = 0;
     PORTA &= (uint8_t)~_BV(PA7);
     DDRA &= (uint8_t)~_BV(PA7);
@@ -174,9 +182,10 @@ static void release_link(void)
 }
 
 static const uint8_t open_packet[15] PROGMEM = {
-    /* Binary open at 9600 baud, switch to 1.79M, 12 KiB arena, short ACK. */
-    0xa5, 1, 1, 0, 8, 0, 0x4c, 0x4f, 0x1b, 0, 12, 12, 14, 0, 114 /* CRC-8/MAXIM */
+    /* Keep the probe baud until PONG is verified; 9 KiB arena, short ACK. */
+    0xa5, 1, 1, 0, 8, 0, 0, 0, 0, 0, 9, 9, 14, 0, 150 /* CRC-8/MAXIM */
 };
+static const uint8_t probe_bauds[] PROGMEM = { 185, 30, 11, 12 };
 static const coproc_cmd_apu_config_t apu_config PROGMEM = {
     4, COPROC_APU_FLAG_SOFT_CLIP, COPROC_APU_OUT_MONO_BRR4, 1,
     31468UL, 0, 0, 128, 0, COPROC_APU_FILT_LP1, 220, 0, 0, 0, 0, 0
@@ -221,22 +230,32 @@ static uint8_t boot(void)
     union BootScratch *scratch = (union BootScratch *)ram_tiles;
 #define u (*scratch)
     release_link();
-    /* UART BREAK also recovers a warm module left at the previous run's baud. */
+    /* Free any previous game's arena and restore the firmware's default baud.
+     * Its BREAK handler releases worker tasks and flushes RX asynchronously. */
     PORTD &= (uint8_t)~_BV(PD1);
     DDRD |= _BV(PD1);
     _delay_ms(3);
     PORTD |= _BV(PD1);
-    _delay_ms(6);
-    cp_set_uart(185, 0);
-    for (uint8_t i = 0; i < sizeof(open_packet); ++i)
-        cp_tx_u8(pgm_read_byte(open_packet + i));
-    uint8_t op, flags;
-    uint16_t length;
-    if (!cp_rx_hdr(&op, &length, &flags, 60) || op != COPROC_RSP_PONG || length) return 0;
-    cp_set_uart(1, 1);
-    _delay_ms(3);
-    if (!cp_verify_pong(u.raw) || !(u.raw[5] & 2) || !(u.raw[3] & COPROC_EXT_CAP_APU) ||
-        (!u.raw[10] && !u.raw[11] && u.raw[9] < 12)) return 0;
+    _delay_ms(50);
+    uint8_t found = 0;
+    for (uint8_t b = 0; b < sizeof(probe_bauds); ++b) {
+        uint8_t rate = pgm_read_byte(probe_bauds + b);
+        cp_set_uart(rate, rate != 185);
+        for (uint8_t i = 0; i < sizeof(open_packet); ++i)
+            cp_tx_u8(pgm_read_byte(open_packet + i));
+        _delay_ms(25);
+        /* Accept both the cold-open short ACK and a warm session's full PONG. */
+        if (cp_verify_pong(u.raw)) { found = 1; break; }
+    }
+    if (!found || !(u.raw[5] & 2) || !(u.raw[3] & COPROC_EXT_CAP_APU) ||
+        (!u.raw[10] && !u.raw[11] && u.raw[9] < 9)) return 0;
+    u.baud.baud = 298295UL;
+    u.baud.flags = 0;
+    memset(u.baud.reserved, 0, sizeof(u.baud.reserved));
+    cp_send_noack(COPROC_CMD_SET_BAUD, &u.baud, sizeof(u.baud), NULL, 0);
+    _delay_ms(25);
+    cp_set_uart(11, 1);
+    if (!cp_verify_pong(NULL)) return 0;
     if (!upload(TQ_VM_FILE_OFFSET, PLAYER_CODE_BYTES, 0, COPROC_BUF_VM_CODE) ||
         !upload(TQ_VM_FILE_OFFSET + PLAYER_CODE_BYTES, PLAYER_DATA_BYTES, 1, COPROC_BUF_VM_DATA)) return 0;
     u.vm.code_slot = 0;
@@ -260,14 +279,6 @@ static uint8_t boot(void)
     if (!cp_verify_pong(NULL)) return 0;
     tq_mailbox[6] = 255;
     tq_mailbox[8] = 1;
-    u.baud.baud = 298295UL;
-    u.baud.flags = 0;
-    memset(u.baud.reserved, 0, sizeof(u.baud.reserved));
-    cp_send_noack(COPROC_CMD_SET_BAUD, &u.baud, sizeof(u.baud), NULL, 0);
-    _delay_ms(2);
-    cp_set_uart(11, 1);
-    _delay_ms(1);
-    if (!cp_verify_pong(NULL)) return 0;
     prime_ring();
     return 1;
 #undef u

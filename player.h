@@ -652,7 +652,6 @@ uint8_t pauseMenu(){
 		SetTile(x+9,y+4,trackNo+33);
 #if PETRI_COPROC
 		drawText(x+9,y+6,tq_mix_mode ? PSTR("ENHANCED") : PSTR("ORIGINAL"));
-		drawText(x+3,y+9,tq_coproc_ready ? PSTR("LEFT OR RIGHT") : PSTR("ORIGINAL ONLY"));
 		if(cursorpos == 2){
 			if((controllerState & BTN_LEFT) && !(prevControllerState & BTN_LEFT))
 				PetriSetEnhanced(0);
@@ -661,7 +660,6 @@ uint8_t pauseMenu(){
 		}
 #else
 		drawText(x+9,y+6,PSTR("ORIGINAL"));
-		drawText(x+3,y+9,PSTR("ORIGINAL ONLY"));
 #endif
 
 		if(cursorpos == 1){
