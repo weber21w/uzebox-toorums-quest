@@ -248,7 +248,7 @@ static uint8_t boot(void)
         if (cp_verify_pong(u.raw)) { found = 1; break; }
     }
     if (!found || !(u.raw[5] & 2) || !(u.raw[3] & COPROC_EXT_CAP_APU) ||
-        (!u.raw[10] && !u.raw[11] && u.raw[9] < 9)) return 0;
+        (!u.raw[10] && !u.raw[11] && u.raw[9] < (9216u >> 8))) return 0;
     u.baud.baud = 298295UL;
     u.baud.flags = 0;
     memset(u.baud.reserved, 0, sizeof(u.baud.reserved));
